@@ -272,3 +272,37 @@
 @media (prefers-reduced-motion: reduce) {
   .ht-dot { transition: none; }
 }
+
+/* Threat level in the top bar (core/threat.js) */
+.threat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 460px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.threat-pill.hidden { display: none; }
+.threat-pill:hover { border-color: var(--border-strong, var(--text-muted)); }
+.threat-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--state-ok); flex: none; }
+.threat-label { color: var(--text-bright); font-weight: 600; }
+.threat-reason { overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+
+.threat-pill.active { border-color: var(--sev-medium); }
+.threat-pill.active .threat-dot { background: var(--sev-medium); }
+.threat-pill.attack { border-color: var(--sev-critical); background: var(--sev-critical-bg); }
+.threat-pill.attack .threat-dot { background: var(--sev-critical); animation: threat-pulse 1.6s ease-in-out infinite; }
+.threat-pill.attack .threat-label { color: var(--sev-critical); }
+
+@keyframes threat-pulse { 50% { opacity: 0.35; } }
+
+@media (max-width: 1100px) { .threat-reason { display: none; } }
+@media (prefers-reduced-motion: reduce) { .threat-pill.attack .threat-dot { animation: none; } }

@@ -18,6 +18,7 @@ import { parseQuery } from "./core/query.js";
 import { rowKey } from "./core/selection.js";
 import { initShortcuts } from "./core/shortcuts.js";
 import { store } from "./core/store.js";
+import { threatLevel } from "./core/threat.js";
 import { destroyAlerts, getAlertsRows, renderAlerts } from "./views/alerts.js";
 import { getAttackersRows, renderAttackers } from "./views/attackers.js";
 import { destroyCampaigns, renderCampaigns } from "./views/campaigns.js";
@@ -87,14 +88,46 @@ function schedulePolling() {
   }
   const st = store.get();
   if (!st.live) return;
+  let tick = 0;
   pollTimer = window.setInterval(() => {
     const cur = store.get();
     if (!cur.live || document.hidden) return;
     fetchForView(cur.view, false);
+    tick += 1;
+    if (tick % 4 === 0) backgroundOverviewRefresh();
   }, st.refreshMs || 4000);
 }
 
 /* ---------- Top bar, side menu, offline banner ---------- */
+
+/** Quiet / Active / Under attack, next to the connection status. Never breaks the page. */
+function updateThreatPill(st, statusPill) {
+  try {
+    let el = document.getElementById("threat-pill");
+    if (!el && statusPill) {
+      el = document.createElement("button");
+      el.id = "threat-pill";
+      el.type = "button";
+      el.className = "threat-pill hidden";
+      el.innerHTML = '<span class="threat-dot"></span><span class="threat-label"></span><span class="threat-reason"></span>';
+      el.addEventListener("click", () => store.setView("alerts"));
+      statusPill.insertAdjacentElement("afterend", el);
+    }
+    if (!el) return;
+    const ov = st.data.overview;
+    if (!ov || !st.telemetry.online) {
+      el.classList.add("hidden");
+      return;
+    }
+    const t = threatLevel(ov.recent_alerts);
+    el.className = `threat-pill ${t.level}`;
+    el.querySelector(".threat-label").textContent = t.label;
+    el.querySelector(".threat-reason").textContent = t.reason;
+    el.title = `${t.label}: ${t.reason}. Click to see the alerts.`;
+  } catch (err) {
+    console.error("[dashboard] threat level", err);
+  }
+}
 
 function updateChrome(st) {
   const led = document.getElementById("tel-status-led");
@@ -120,6 +153,8 @@ function updateChrome(st) {
   }
 
   if (syncEl) syncEl.textContent = tel.lastSync ? `Updated ${fmtShort(tel.lastSync)}` : "";
+
+  updateThreatPill(st, pill);
 
   if (liveBtn) {
     liveBtn.className = `btn ${st.live ? "live-on" : "live-paused"}`;
