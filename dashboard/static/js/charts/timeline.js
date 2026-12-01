@@ -193,14 +193,18 @@ export class TimelineChart {
         ctx.lineTo(pts[0].x + 0.01, pts[0].y);
         return;
       }
-      // Quadratic curves through midpoints: smooth, and never dips below the data
-      for (let i = 1; i < pts.length - 1; i++) {
-        const mx = (pts[i].x + pts[i + 1].x) / 2;
-        const my = (pts[i].y + pts[i + 1].y) / 2;
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      // Monotone cubic curve: passes through every point (so the dots sit on the line)
+      // and never bends above a peak or below zero
+      const n = pts.length;
+      const d = [];
+      for (let i = 0; i < n - 1; i++) d.push((pts[i + 1].y - pts[i].y) / (pts[i + 1].x - pts[i].x || 1));
+      const m = [d[0]];
+      for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] > 0 ? 2 / (1 / d[i - 1] + 1 / d[i]) : 0);
+      m.push(d[n - 2]);
+      for (let i = 0; i < n - 1; i++) {
+        const h = (pts[i + 1].x - pts[i].x) / 3;
+        ctx.bezierCurveTo(pts[i].x + h, pts[i].y + m[i] * h, pts[i + 1].x - h, pts[i + 1].y - m[i + 1] * h, pts[i + 1].x, pts[i + 1].y);
       }
-      const last = pts[pts.length - 1];
-      ctx.lineTo(last.x, last.y);
     };
 
     if (pts.length > 1) {

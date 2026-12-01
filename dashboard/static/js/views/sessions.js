@@ -12,7 +12,7 @@ import {
   renderStagePips,
   timeCell,
 } from "../core/escape.js";
-import { findNewKeys } from "../core/fresh.js";
+import { findNewKeys, keepScroll } from "../core/fresh.js";
 import { filterItems } from "../core/query.js";
 import { rowKey } from "../core/selection.js";
 import { store } from "../core/store.js";
@@ -189,7 +189,7 @@ export function renderSessions(container, state) {
 
   container.querySelector("#sessions-more")?.addEventListener("click", () => {
     shown += PAGE_SIZE;
-    renderSessions(container, store.get());
+    keepScroll(container, () => renderSessions(container, store.get()));
   });
 
   container.querySelectorAll("th[data-sort]").forEach((el) => {

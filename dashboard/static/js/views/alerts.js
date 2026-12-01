@@ -12,7 +12,7 @@ import {
   fmtNum,
   timeCell,
 } from "../core/escape.js";
-import { findNewKeys } from "../core/fresh.js";
+import { findNewKeys, keepScroll } from "../core/fresh.js";
 import { filterItems } from "../core/query.js";
 import { rowKey } from "../core/selection.js";
 import { store } from "../core/store.js";
@@ -168,7 +168,7 @@ export function renderAlerts(container, state) {
 
   container.querySelector("#alerts-more")?.addEventListener("click", () => {
     shown += PAGE_SIZE;
-    renderAlerts(container, store.get());
+    keepScroll(container, () => renderAlerts(container, store.get()));
   });
 
   container.querySelectorAll("th[data-sort]").forEach((el) => {

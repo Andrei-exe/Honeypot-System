@@ -18,3 +18,17 @@ export function findNewKeys(table, keys) {
   }
   return fresh;
 }
+
+/** Redraws a page without moving its scroll position (page and inner tables). */
+export function keepScroll(container, redraw) {
+  const page = container.scrollTop;
+  const inner = {};
+  container.querySelectorAll("[data-scroll-key]").forEach((el) => {
+    inner[el.dataset.scrollKey] = el.scrollTop;
+  });
+  redraw();
+  container.querySelectorAll("[data-scroll-key]").forEach((el) => {
+    if (inner[el.dataset.scrollKey]) el.scrollTop = inner[el.dataset.scrollKey];
+  });
+  container.scrollTop = page;
+}
