@@ -38,8 +38,8 @@ flowchart LR
   - Everything the dashboard shows is read from the database: statistics over all events and alerts, the latest 500 alerts, the latest 2000 sessions and the full history of one attacker. Only the last 10 minutes of failed logins (for brute force) are kept in memory, so a restart takes well under a second and memory stays small. Each session's summary keeps its first 50 commands, passwords, usernames and download URLs; its stages and login count cover all of its events.
   - `main.py` runs an offline analysis that produces per-session summaries and a kill-chain funnel.
 - **dashboard:**
-  - A live view of the alerts: summary cards, charts, top attacking IPs and an alert table refreshed every 5 seconds.
-  - It reads everything from the threat engine's API.
+  - A live web console for the alerts, refreshed every 4 seconds: an overview, alert and session tables, attackers, campaigns, MITRE ATT&CK techniques and a blocklist. See [Dashboard](#dashboard).
+  - It reads everything from the threat engine's API and never changes anything there.
 
 ## Quick start
 
@@ -72,6 +72,42 @@ telnet 127.0.0.1 2323           # or PuTTY, connection type Telnet
 ```
 
 The fake login page is at <http://127.0.0.1:8080>. Alerts show up within about 5 seconds. By default everything listens only on `127.0.0.1`.
+
+## Dashboard
+
+The dashboard (<http://127.0.0.1:8050>) is a Flask app with a plain JavaScript front end (ES modules, no framework, no build step). It updates itself every 4 seconds; **Live** pauses that, **Refresh** forces it.
+
+| Page | What it shows |
+|---|---|
+| Overview | totals, alerts over time, the most active attackers and most tried logins, the latest alerts |
+| Alerts | every alert, newest first, 100 rows at a time (**Show more**), with export to CSV or JSON |
+| Sessions | one row per connection: logins, commands, downloads, how far the attacker got |
+| Campaigns | attackers linked by a shared server, file or password list, as a graph (an IP's address shows on hover) |
+| Attackers | one row per IP, with its full history in the side panel |
+| Attack techniques | how far attackers got (logged in, ran commands, downloaded, set up persistence), the MITRE ATT&CK techniques seen, the decoy secret trail and known bots (Mirai, crypto-miners) |
+| Blocklist | the IPs worth blocking, as ready-made rules for nftables, iptables, ufw and fail2ban. Nothing is applied automatically |
+
+**Finding things.** One search bar filters every page, with plain words or fields: `sev:high+ proto:ssh has:creds -proto:http` (`sev`, `proto`, `ip`, `tag`, `stage`, `has`; a leading `-` excludes). The chips next to it are shortcuts for the common filters. `Ctrl+K` opens a command palette with every page, filter and download.
+
+**The side panel.** Clicking a row opens it on the right, starting with one plain sentence ("10.0.0.5 tried 12 passwords, logged in as root and ran 2 commands"), then the details and the raw JSON. Rows can also be walked with `↑` `↓` and opened with `Enter`; the selection follows the row itself, so a live refresh never moves it to another one.
+
+**Session replay.** For SSH and Telnet sessions, the **Replay** tab types the attacker's commands again in a terminal that looks like the honeypot's own shell (`root@gateway:~#`, following `cd`). The honeypot records what was typed, not what the shell answered, so each command is followed by what the threat engine detected for it, instead of invented output. Play, pause, 1×/2×/4× speed, show all, copy the commands.
+
+**Decoy secret trail.** On Attack techniques, one lane per decoy file (`/etc/hostapd.conf`, `/etc/ppp/chap-secrets`) on a time axis: who read the file, who later logged in with its secret, and a red line when the two are different IPs, meaning the secret was passed from one attacker to another.
+
+**Language.** The threat engine writes its texts in Romanian (`threat-engine/texts.py`). The dashboard shows them in English (`dashboard/services/translate.py`), when it displays them, so old alerts are translated too and the engine's data and tests stay as they are. A text it does not know yet is shown unchanged; to translate a new rule, add its text to `translate.py`.
+
+**Reliability.**
+
+- Times are shown in the browser's time zone; hover a time to see how long ago it was.
+- New rows are briefly highlighted, and the scroll position survives the live refresh.
+- The page in the URL (`#alerts`) survives a reload and works with Back, so a link opens the same page for someone else.
+- If one page gets data it cannot draw, only that page shows an error with **Try again**; the rest keeps working. If the threat engine stops, the last data stays on screen under a banner and the dashboard reconnects on its own.
+- Everything an attacker sent (commands, paths, user names) is shown as text, never run as HTML.
+
+### Discord notifications (optional)
+
+`discord-bot/` is a small bot that sends you a private message on Discord when something important happens: a decoy secret used to log in, a successful login, or a CRITICAL alert, with a link to the dashboard. One IP's alerts are grouped into one message and each IP then stays quiet for 10 minutes; passwords are hidden and attackers' links made unclickable (`hxxp://`). It reads the dashboard's API and runs on your computer, not in Docker, because the honeypot's containers have no way out to the internet. Setup and commands (`/status`, `/top`, `/mute`, `/test`) are in [`discord-bot/README.md`](discord-bot/README.md).
 
 ## Configuration
 
@@ -275,6 +311,7 @@ threat-engine/    Python: event API, detection rules, offline analysis
 dashboard/        Python: web dashboard
 shared/           event-schema.json (event contract) and sample data
 deploy/           server setup: egress firewall script and its systemd unit
+discord-bot/      optional: private Discord messages for important alerts
 ```
 
 ## Roadmap
