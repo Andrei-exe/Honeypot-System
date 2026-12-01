@@ -105,10 +105,6 @@ The dashboard (<http://127.0.0.1:8050>) is a Flask app with a plain JavaScript f
 - If one page gets data it cannot draw, only that page shows an error with **Try again**; the rest keeps working. If the threat engine stops, the last data stays on screen under a banner and the dashboard reconnects on its own.
 - Everything an attacker sent (commands, paths, user names) is shown as text, never run as HTML.
 
-### Discord notifications (optional)
-
-`discord-bot/` is a small bot that sends you a private message on Discord when something important happens: a decoy secret used to log in, a successful login, or a CRITICAL alert, with a link to the dashboard. One IP's alerts are grouped into one message and each IP then stays quiet for 10 minutes; passwords are hidden and attackers' links made unclickable (`hxxp://`). It reads the dashboard's API and runs on your computer, not in Docker, because the honeypot's containers have no way out to the internet. Setup and commands (`/status`, `/top`, `/mute`, `/test`) are in [`discord-bot/README.md`](discord-bot/README.md).
-
 ## Configuration
 
 All settings live in `.env`; see `.env.example` for every option. Apply changes with `docker compose up -d`.
@@ -311,7 +307,6 @@ threat-engine/    Python: event API, detection rules, offline analysis
 dashboard/        Python: web dashboard
 shared/           event-schema.json (event contract) and sample data
 deploy/           server setup: egress firewall script and its systemd unit
-discord-bot/      optional: private Discord messages for important alerts
 ```
 
 ## Roadmap
