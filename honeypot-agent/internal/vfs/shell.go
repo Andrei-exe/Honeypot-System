@@ -315,13 +315,7 @@ func (s *Shell) simple(n *node, o *output) {
 		assigns, words = append(assigns, words[0]), words[1:]
 	}
 	args := s.expandWords(words, o)
-	redirs := make([]redir, len(n.redirs))
-	for i, r := range n.redirs {
-		redirs[i] = r
-		if r.op != "<<" { // (a here-document's delimiter is never expanded: <<$X waits for the line $X)
-			redirs[i].target = s.expandText(r.target, o)
-		}
-	}
+	redirs := s.expandRedirs(n.redirs, o)
 	values := make([]string, len(assigns))
 	for i, a := range assigns {
 		_, raw, _ := strings.Cut(a, "=")
@@ -361,6 +355,37 @@ func (s *Shell) simple(n *node, o *output) {
 	if exit {
 		s.skip = skipExit
 	}
+}
+
+// expandRedirs expands the targets of a command's redirections each time it runs (ash's expredir), a
+// simple or a compound one ("done > $f"): like an assignment's value, no splitting, no file names. A
+// here-document's delimiter is never expanded (<<$X waits for the line $X). The word after >& is
+// expanded like a command's (split, file names: the first one counts) and must be a descriptor, or a
+// file for ">&file" alone; if not, the error ends the line, like ash's.
+func (s *Shell) expandRedirs(redirs []redir, o *output) []redir {
+	expanded := make([]redir, len(redirs))
+	for i, r := range redirs {
+		expanded[i] = r
+		switch r.op {
+		case "<<":
+		case ">&":
+			words := s.expandWords([]string{r.target}, o)
+			switch {
+			case s.raised:
+			case len(words) == 0: // ">&$empty"
+				s.raise(o, "", "redir error")
+			case words[0] == "": // '>&""': all digits to ash (none), yet no number
+				s.raise(o, "", "syntax error: bad fd number")
+			case !isFDNumber(words[0]) && words[0] != "-" && r.fd != 1: // "2>&file": only ">&file" is both outputs
+				s.raise(o, "", "redir error")
+			default:
+				expanded[i].target = words[0]
+			}
+		default:
+			expanded[i].target = s.expandText(r.target, o)
+		}
+	}
+	return expanded
 }
 
 // isAssignment: NAME=... as typed (a name not in quotes, then "=").
@@ -417,7 +442,11 @@ func (s *Shell) redirected(redirs []redir, name string, o *output, body func(out
 	}
 	// open creates (">", or empties it) or appends to (">>") a file now, before the command runs
 	open := func(name string, appendTo bool) (sink, bool) {
-		if _, err := s.writeFile(name, "", appendTo); err != nil {
+		err := errNoDir // open("") fails like a missing directory (ENOENT): "> $empty"
+		if name != "" {
+			_, err = s.writeFile(name, "", appendTo)
+		}
+		if err != nil {
 			reason := err.Error()
 			if err == errNoDir {
 				reason = "nonexistent directory" // ash's own text for ENOENT (errmsg in ash.c)
@@ -449,12 +478,10 @@ func (s *Shell) redirected(redirs []redir, name string, o *output, body func(out
 				fds[r.fd] = from
 				break
 			}
-			switch {
+			switch { // (a word that is neither: expandRedirs ended the line already)
 			case r.target == "-":
 				fds[r.fd] = sink{orig: -1} // ">&-" closes it
-			case r.fd != 1:
-				return fail("redir error") // "2>&file": only ">&file" means "both outputs to the file"
-			default:
+			default: // ">&file": both outputs to the file
 				to, ok := open(r.target, false)
 				if !ok {
 					return 1
@@ -464,10 +491,10 @@ func (s *Shell) redirected(redirs []redir, name string, o *output, body func(out
 		case "<", "<>":
 			p := resolve(s.cwd, r.target)
 			content, ok := s.readFile(p)
-			switch {
-			case unreadable(p):
+			switch { // ("" is no name at all, not the current directory: ENOENT below)
+			case r.target != "" && unreadable(p):
 				return fail("can't open " + r.target + ": Permission denied")
-			case ok || s.isDir(p): // a directory opens fine; reading it gives nothing here
+			case r.target != "" && (ok || s.isDir(p)): // a directory opens fine; reading it gives nothing here
 			case r.op == "<>": // read and write: created if missing
 				if _, ok := open(r.target, true); !ok {
 					return 1

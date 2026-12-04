@@ -3,6 +3,7 @@ package vfs
 import (
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,6 +81,8 @@ func (s *Shell) applet(name string, args []string, input string) (string, int, b
 		return s.touch(args)
 	case "mkdir":
 		return s.mkdir(args)
+	case "chmod":
+		return s.chmod(args)
 	case "sync": // cryptominers: "sync; echo 3 > /proc/sys/vm/drop_caches"
 		if len(args) > 0 { // Buildroot's BusyBox has no FEATURE_SYNC_FANCY: no options, no files
 			s.warn("sync: ignoring all arguments\n")
@@ -161,7 +164,7 @@ func (s *Shell) applet(name string, args []string, input string) (string, int, b
 	case "who":
 		return "", 0, false
 
-	case "sh", "ash", "chmod", "mv", "kill", "killall", "ulimit", "true", "syslogd", "klogd": // (kill: the applet)
+	case "sh", "ash", "mv", "kill", "killall", "ulimit", "true", "syslogd", "klogd": // (kill: the applet)
 		// commands that print nothing on success on a real system (the daemons go to the background;
 		// "sh" alone would start a new shell, see sh in builtins.go)
 		return "", 0, false
@@ -491,8 +494,20 @@ func (s *Shell) touch(args []string) (string, int, bool) {
 
 const mkdirUsage = " [OPTIONS] DIRECTORY...\n\nCreate DIRECTORY\n\n\t-m MODE\tMode\n\t-p\tNo error if exists; make parent directories as needed"
 
-// symbolicMode is what bb_parse_mode takes besides an octal number: u+x, go=rx, a-w,o+t...
-var symbolicMode = regexp.MustCompile(`^[ugoa]*[-+=]([rwxXst]*|[ugo])([-+=]([rwxXst]*|[ugo]))*(,[ugoa]*[-+=]([rwxXst]*|[ugo])([-+=]([rwxXst]*|[ugo]))*)*$`)
+// symbolicMode is what bb_parse_mode takes besides an octal number: clauses like u+x, go=rx, a-w,o+t,
+// each one whose letters ugoa are followed by actions (+-= then rwxXst, or one of ugo to copy); empty
+// clauses too ("", ",", "u+x,,g-w"), which change nothing.
+var symbolicMode = regexp.MustCompile(`^,*([ugoa]*([-+=]([rwxXst]*|[ugo]))+(,+[ugoa]*([-+=]([rwxXst]*|[ugo]))+)*)?,*$`)
+
+// validMode: a mode chmod and mkdir -m take (bb_parse_mode): starting with 0-7, an octal number up to
+// 07777 ("0x7", "18", "10777" are bad), otherwise symbolic.
+func validMode(m string) bool {
+	if m != "" && m[0] >= '0' && m[0] <= '7' {
+		v, err := strconv.ParseUint(m, 8, 32)
+		return err == nil && v <= 07777
+	}
+	return symbolicMode.MatchString(m)
+}
 
 // mkdir [-p] [-v] [-m MODE] DIRECTORY... like BusyBox's (coreutils/mkdir.c, libbb/make_directory.c):
 // one that exists is an error unless -p, -p makes the parents, -v tells each one made; an error doesn't
@@ -503,7 +518,7 @@ func (s *Shell) mkdir(args []string) (string, int, bool) {
 		return usageAfter(complaint, "mkdir", mkdirUsage)
 	}
 	for _, m := range opts['m'] {
-		if octal, err := strconv.ParseUint(m, 8, 32); (err != nil || octal > 07777) && !symbolicMode.MatchString(m) {
+		if !validMode(m) {
 			return "mkdir: invalid mode '" + m + "'\n", 1, false
 		}
 	}
@@ -585,6 +600,53 @@ func (s *Shell) makeDir(name string) string {
 	s.dirs[p] = true
 	s.mtimes[p] = now().UTC()
 	return ""
+}
+
+const chmodUsage = " [-Rcvf] MODE[,MODE]... FILE...\n\nEach MODE is one or more of the letters ugoa, one of the\n" +
+	"symbols +-= and one or more of the letters rwxst\n\n\t-R\tRecurse\n\t-c\tList changed files\n\t-v\tList all files\n\t-f\tHide errors"
+
+// chmod [-Rcvf] MODE FILE... like BusyBox's (coreutils/chmod.c): each file must exist (a link is
+// followed; -f doesn't hide that), the mode is checked at the first one that does and a bad one ends
+// chmod there; the other errors don't stop the next files (exit code 1 at the end). The mode isn't
+// kept (simplification), so -R, -c and -v change nothing.
+func (s *Shell) chmod(args []string) (string, int, bool) {
+	// a mode that looks like an option ("-x", "-w,u+x") is the mode: chmod.c hides it from getopt by
+	// making its "-" an "a" for a moment. Only before the first word that isn't an option.
+	args = slices.Clone(args)
+	hidden := -1
+	for i, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			break
+		}
+		if len(a) > 1 && strings.IndexByte("-Rvcf", a[1]) < 0 {
+			hidden, args[i] = i, "a"+a[1:]
+			break
+		}
+	}
+	_, rest, complaint := getopt("chmod", args, "Rvcf", nil)
+	if complaint != "" {
+		return usageAfter(complaint, "chmod", chmodUsage)
+	}
+	if len(rest) < 2 {
+		return usage("chmod", chmodUsage)
+	}
+	mode := rest[0]
+	if hidden >= 0 { // (the first word left is the hidden one: only options came before it)
+		mode = "-" + mode[1:]
+	}
+	code := 0
+	for _, name := range rest[1:] {
+		if reason := s.statError(name); reason != "" {
+			s.warn("chmod: " + name + ": " + reason + "\n")
+			code = 1
+			continue
+		}
+		if !validMode(mode) {
+			s.warn("chmod: invalid mode '" + mode + "'\n")
+			return "", 1, false
+		}
+	}
+	return "", code, false
 }
 
 // rm only deletes what the attacker created; built-in files stay (simplification).

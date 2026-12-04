@@ -116,9 +116,11 @@ func (s *Shell) eval(n *node, o *output) int {
 		}
 		s.nesting++
 		s.lineno = s.lineOf(n)
-		code := s.redirected(n.redirs, "echo", o, func(out *output) int { return s.compound(n, out) })
-		if !s.raised { // (an error that ended the line already set $? to 2)
-			s.status = code
+		if redirs := s.expandRedirs(n.redirs, o); !s.raised { // (${f?} in "done > ${f?}" ends the line)
+			code := s.redirected(redirs, "echo", o, func(out *output) int { return s.compound(n, out) })
+			if !s.raised { // (an error that ended the line already set $? to 2)
+				s.status = code
+			}
 		}
 		s.nesting--
 	}

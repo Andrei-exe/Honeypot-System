@@ -427,6 +427,25 @@ func readBuiltin(p string) (string, bool) {
 	return content, ok
 }
 
+// statError is why stat() on a path would fail: "" if it exists (a link is followed), else the
+// kernel's reason. A file on the way, or a "/" after a file's name, is "Not a directory".
+func (s *Shell) statError(name string) string {
+	p := resolve(s.cwd, name)
+	_, isFile := s.readFile(p)
+	switch {
+	case isFile && strings.HasSuffix(name, "/"): // "/tmp/f/"
+		return "Not a directory"
+	case isFile || s.isDir(p):
+		return ""
+	}
+	for d := path.Dir(p); d != "/"; d = path.Dir(d) { // /etc/passwd/x
+		if _, isFile := s.readFile(d); isFile {
+			return "Not a directory"
+		}
+	}
+	return "No such file or directory"
+}
+
 // isDir reports whether p is a built-in or a session-created directory, or a link to one (/proc/self).
 func (s *Shell) isDir(p string) bool {
 	p = s.procSelf(follow(p))

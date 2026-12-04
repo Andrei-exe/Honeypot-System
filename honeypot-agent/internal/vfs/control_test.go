@@ -363,6 +363,68 @@ func TestControlSessions(t *testing.T) {
 	}
 }
 
+// The redirections of a compound command ("done > $f", "} >> "$f"") are expanded each time it runs,
+// like a simple command's (ash's expredir): a function's at each call, a loop's once before it starts.
+// Compared with the real ash (sh -c, stdout and stderr apart).
+func TestCompoundRedirections(t *testing.T) {
+	tests := []struct {
+		input, stdout, stderr string
+		code                  int
+	}{
+		{"f=/tmp/out; for i in 1; do echo a; done > $f; cat /tmp/out", "a\n", "", 0},
+		{"f=/tmp/out; { echo b; } >> \"$f\"; { echo b2; } >> $f; cat /tmp/out", "b\nb2\n", "", 0},
+		{"f=/tmp/in; echo 1 > $f; while read l; do echo [$l]; done < $f", "[1]\n", "", 0},
+		{"f=/tmp/e; if true; then nosuch; fi 2>$f; cat /tmp/e", "sh: nosuch: not found\n", "", 0},
+		{"( echo d ) > ~/x; cat /root/x", "d\n", "", 0},
+		{"{ echo e; } > $(echo /tmp/sub); cat /tmp/sub", "e\n", "", 0},
+		{"( echo r ) > /tmp/$(echo s); cat /tmp/s", "r\n", "", 0},
+		{"set -- /tmp/p1; { echo t; } > $1; cat /tmp/p1", "t\n", "", 0},
+		{"i=5; until true; do :; done > /tmp/u$((i+1)); ls /tmp", "u6\n", "", 0},
+		{"for i in 1 2; do echo $i; done > /tmp/f$i; ls /tmp", "f\n", "", 0}, // before the loop: $i is empty
+		{"f() { echo h; } > $out; out=/tmp/h1; f; out=/tmp/h2; f; cat /tmp/h1 /tmp/h2", "h\nh\n", "", 0},
+		{"f=/tmp/out; case x in x) echo g;; esac > \"$f two\"; cat '/tmp/out two'", "g\n", "", 0},
+		{"m='/tmp/a b'; { echo k; } > $m; cat '/tmp/a b'", "k\n", "", 0}, // not split
+		{"{ echo o; } > /tmp/*; ls /tmp", "*\n", "", 0},                  // no file names
+		{"touch /tmp/g1; { echo p; } > /tmp/g*; cat /tmp/g1; ls /tmp", "g*\ng1\n", "", 0},
+		{"x=/tmp/q; { echo i; nosuch; } > $x 2>&1; cat $x", "i\nsh: nosuch: not found\n", "", 0},
+		{"fd=1; { echo m; } >&$fd", "m\n", "", 0},
+		{"fd=2; { echo n; } >&$fd 2>/dev/null; echo $?", "0\n", "n\n", 0},
+		{"cd /tmp; for a in arm mips; do echo $a; done > .list; cat .list", "arm\nmips\n", "", 0},
+		{"{ echo u; } | { cat; } > /tmp/pipe; cat /tmp/pipe", "u\n", "", 0},
+		// an empty target, a failed $(...), an error that ends the line
+		{"{ echo j; } > \"$empty\"; echo $?", "1\n", "sh: can't create : nonexistent directory\n", 0},
+		{"{ echo j2; } > $empty; echo $?", "1\n", "sh: can't create : nonexistent directory\n", 0},
+		{"while :; do break; done < $nofile; echo $?", "1\n", "sh: can't open : no such file\n", 0},
+		{"{ echo q; } > $(nosuch); echo \"after $?\"", "after 1\n", "sh: nosuch: not found\nsh: can't create : nonexistent directory\n", 0},
+		{"{ echo e; } > ${nope?unset}; echo after", "", "sh: nope: unset\n", 2},
+		// >&: its word is split like a command's (the first one counts) and must be a descriptor, or
+		// a file for ">&file" alone; otherwise the line ends
+		{"{ echo v; } >& $empty; echo after", "", "sh: redir error\n", 2},
+		{"{ echo v; } >& \"\"; echo after", "", "sh: syntax error: bad fd number\n", 2},
+		{"echo a >& $empty; echo after", "", "sh: redir error\n", 2},
+		{"sp=\" \"; echo a >& $sp; echo after", "", "sh: redir error\n", 2},
+		{"echo a >&\"$empty\"; echo after", "", "sh: syntax error: bad fd number\n", 2},
+		{"echo a 2>& $empty; echo after", "", "sh: redir error\n", 2},
+		{"echo a 2>&file; echo after", "", "sh: redir error\n", 2},
+		{"{ echo b; } 2>&file; echo after", "", "sh: redir error\n", 2},
+		{"cd /tmp; x=\"f1 f2\"; echo a >& $x; echo after; cat f1", "after\na\n", "", 0},
+		{"cd /tmp; touch g1; echo a >& g*; echo after; cat g1", "after\na\n", "", 0},
+		// a simple command's empty target is no name at all either (open("") = ENOENT)
+		{"echo a > \"\"; echo $?", "1\n", "sh: can't create : nonexistent directory\n", 0},
+		{"cat < \"\"; echo $?", "1\n", "sh: can't open : no such file\n", 0},
+		{"echo a >> $e; echo $?", "1\n", "sh: can't create : nonexistent directory\n", 0},
+		{"echo a 2> \"\"; echo $?", "1\n", "sh: can't create : nonexistent directory\n", 0},
+		{"cat <> \"\"; echo $?", "1\n", "sh: can't create : nonexistent directory\n", 0},
+		{"echo a &> \"\"; echo $?", "1\n", "sh: can't create : nonexistent directory\n", 0},
+		{"echo a >& \"\"; echo $?", "", "sh: syntax error: bad fd number\n", 2},
+	}
+	for _, tt := range tests {
+		if stdout, stderr, code := runSSH(tt.input, true); stdout != tt.stdout || stderr != tt.stderr || code != tt.code {
+			t.Errorf("%q\n got: %q %q, exit %d\nwant: %q %q, exit %d", tt.input, stdout, stderr, code, tt.stdout, tt.stderr, tt.code)
+		}
+	}
+}
+
 // A function calling itself for ever, or commands nested too deep, crash the shell like a real ash out
 // of stack (exit code 139, the session ends); in a subshell only the subshell. Quickly, and the shell's
 // own counters are back to 0 after.
