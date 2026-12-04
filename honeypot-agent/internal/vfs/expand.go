@@ -93,6 +93,48 @@ func (s *Shell) expandPattern(raw string, o *output) string {
 	return e.cur().pattern.String()
 }
 
+// hereInput is what a command reads from a here-document. Its text is expanded (if its delimiter had
+// no quotes) in a forked shell, like ash's openhere: what ${X=1} or a $(cd ...) changes doesn't reach
+// this one, and an error (${X?}) ends only that fork; the command then reads nothing.
+func (s *Shell) hereInput(h *hereDoc, o *output) string {
+	if !h.expand {
+		return h.text
+	}
+	if !strings.ContainsAny(h.text, "$`") { // nothing can run: only its backslashes to take out
+		return s.expandHere(h.text, o)
+	}
+	text := ""
+	s.child(o, func() {
+		if text = s.expandHere(h.text, o); s.raised {
+			text = ""
+		}
+	})
+	return text
+}
+
+// expandHere expands a here-document's text like a word in "..." (no splitting, no file names), but its
+// quotes are just text and a backslash only escapes $ ` \ and a newline (ash's DQSYNTAX with an eofmark).
+func (s *Shell) expandHere(raw string, o *output) string {
+	e := &expander{s: s, o: o}
+	for i := 0; i < len(raw) && !s.raised; i++ {
+		switch c := raw[i]; {
+		case c == '\\' && i+1 < len(raw) && strings.IndexByte("$`\\\n", raw[i+1]) >= 0:
+			if i++; raw[i] != '\n' { // backslash + newline: the line goes on
+				e.char(raw[i], true)
+			}
+		case c == '$' || c == '`':
+			i = e.dollar(raw, i, true) - 1
+		default:
+			e.char(c, true)
+		}
+	}
+	var parts []string
+	for _, f := range e.fields {
+		parts = append(parts, f.text.String())
+	}
+	return strings.Join(parts, " ") // several only from $@
+}
+
 func (e *expander) cur() *field {
 	if len(e.fields) == 0 {
 		e.fields = append(e.fields, &field{})

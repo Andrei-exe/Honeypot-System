@@ -201,9 +201,10 @@ func (s *Shell) Prompt() string {
 
 // redir is one redirection, as ash parses it (parseredir in ash.c): "2>/dev/null" = {2, ">", "/dev/null"}.
 type redir struct {
-	fd     int    // the descriptor it changes: 0 = input, 1 = output, 2 = errors (or another number)
-	op     string // ">", ">>", ">&" (copy a descriptor; a file name = both outputs), "&>", "<", "<>", "<&", "<<"
-	target string // the word after it (expanded when the command runs): a file, or a descriptor for >&
+	fd     int      // the descriptor it changes: 0 = input, 1 = output, 2 = errors (or another number)
+	op     string   // ">", ">>", ">&" (copy a descriptor; a file name = both outputs), "&>", "<", "<>", "<&", "<<"
+	target string   // the word after it (expanded when the command runs): a file, or a descriptor for >&
+	here   *hereDoc // <<: the here-document (target = its delimiter, never expanded)
 }
 
 // output is what commands wrote, in order: to 1 (the output) or to 2 (the errors). Kept apart so a
@@ -317,7 +318,9 @@ func (s *Shell) simple(n *node, o *output) {
 	redirs := make([]redir, len(n.redirs))
 	for i, r := range n.redirs {
 		redirs[i] = r
-		redirs[i].target = s.expandText(r.target, o)
+		if r.op != "<<" { // (a here-document's delimiter is never expanded: <<$X waits for the line $X)
+			redirs[i].target = s.expandText(r.target, o)
+		}
 	}
 	values := make([]string, len(assigns))
 	for i, a := range assigns {
@@ -475,7 +478,19 @@ func (s *Shell) redirected(redirs []redir, name string, o *output, body func(out
 			if r.fd == 0 {
 				input, ownInput = content, true
 			}
-		case "<&", "<<": // input from another descriptor, a here-document: not simulated, no effect
+		case "<<": // a here-document: its text is the input (3<<EOF: nothing reads it here)
+			var errs output // (the errors of its $(...): where 2 points now)
+			text := s.hereInput(r.here, &errs)
+			for _, c := range errs.chunks {
+				write(fds[2], c.text)
+			}
+			if s.raised { // no fork left to expand it in
+				return 2
+			}
+			if r.fd == 0 {
+				input, ownInput = text, true
+			}
+		case "<&": // input from another descriptor: not simulated, no effect
 		}
 	}
 	if ownInput { // the command (and all it runs: "while read x; do ...; done < f") reads this instead

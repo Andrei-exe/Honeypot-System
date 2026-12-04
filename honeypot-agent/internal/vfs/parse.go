@@ -129,15 +129,34 @@ type parser struct {
 	// its text if it is a word, as typed (wordtext). Its quotes and backslashes are still in it, so a
 	// quoted word ("if", \for, "2">x) never equals a keyword, a name or a number: ash needs a flag
 	// for that (quoteflag), we don't
-	word     string
-	redir    redir // the redirection just read, without its target yet
-	pushback bool  // read the last token again (tokpushback)
-	checkkwd int
-	depth    int  // compound commands being read, one inside the other
-	crashed  bool // nested deeper than maxNesting: the shell "crashed"
+	word      string
+	redir     redir // the redirection just read, without its target yet
+	stripTabs bool  // it is a <<-
+	eofMark   bool  // reading a here-document's delimiter: a $ in it is just a $ (ash's CHKEOFMARK)
+	pushback  bool  // read the last token again (tokpushback)
+	checkkwd  int
+	depth     int  // compound commands being read, one inside the other
+	crashed   bool // nested deeper than maxNesting: the shell "crashed"
 	// the code ended before the command did ("for i in 1 2", an open quote, "\" at the end of the
-	// last line): a shell reading its input line by line would read the next line (with PS2) instead
+	// last line, a here-document without its last line): a shell reading its input line by line would
+	// read the next line (with PS2) instead
 	incomplete bool
+	heredocs   []pendingHere // the here-documents of the line being read: their texts come after it
+}
+
+// hereDoc is the text of a here-document ("cat <<EOF", its lines, "EOF"): the command's input.
+// expand: the delimiter had no quotes, so $X, ${...}, $(...), `...` and $((...)) in it are replaced
+// when the command runs.
+type hereDoc struct {
+	text   string
+	expand bool
+}
+
+// pendingHere is a here-document whose text the parser hasn't read yet (ash's struct heredoc).
+type pendingHere struct {
+	doc   *hereDoc
+	end   string // the line that ends it: the delimiter without its quotes
+	strip bool   // <<-: the tabs at the start of its lines are dropped
 }
 
 type syntaxError string
@@ -408,14 +427,113 @@ func (p *parser) redirections(n *node) *node {
 	return n
 }
 
-// target reads the word after a redirection (ash's parsefname); keywords are just words there.
+// target reads the word after a redirection (ash's parsefname); keywords are just words there. After
+// << it is the delimiter of a here-document, whose text the lines after this one give (hereDocs).
 func (p *parser) target() redir {
-	r := p.redir
-	if p.read() != tWord {
+	r, strip := p.redir, p.stripTabs
+	p.eofMark = r.op == "<<"
+	t := p.read()
+	p.eofMark = false
+	if t != tWord {
 		p.unexpected(-1)
 	}
 	r.target = p.word
+	if r.op == "<<" {
+		r.here = &hereDoc{expand: !strings.ContainsAny(p.word, `'"\`)} // any quote: the text stays as typed
+		p.heredocs = append(p.heredocs, pendingHere{r.here, unquote(p.word), strip})
+	}
 	return r
+}
+
+// hereDocs reads the texts of the here-documents of the line that just ended, one after the other (ash's
+// parseheredoc): each one's lines up to its delimiter alone on a line. Where the text can be expanded, a
+// "\" + newline joins two lines (the second one is never the delimiter) and a $(...), ${...} or `...`
+// goes on over the lines until it closes, like in ash, which reads them as parts of the text. The
+// code ends before a delimiter: the text is what there is, as at the end of ash's input; a shell
+// reading its input line by line reads the next line first (p.incomplete).
+func (p *parser) hereDocs() {
+	docs := p.heredocs
+	p.heredocs = nil
+	for _, h := range docs {
+		var text strings.Builder
+		for {
+			if p.pos >= len(p.src) {
+				p.incomplete = true
+				break
+			}
+			if h.strip {
+				for p.pos < len(p.src) && p.src[p.pos] == '\t' {
+					p.pos++
+				}
+			}
+			end := strings.IndexByte(p.src[p.pos:], '\n')
+			if end < 0 {
+				end = len(p.src) - p.pos
+			}
+			// (a CRLF line ends in "EOF\r": the \r separates words for us, so it isn't in the delimiter)
+			if line := p.src[p.pos : p.pos+end]; line == h.end || line == h.end+"\r" {
+				p.pos = min(p.pos+end+1, len(p.src))
+				p.line++
+				break
+			}
+			for p.pos < len(p.src) {
+				c := p.src[p.pos]
+				if c == '\n' {
+					text.WriteByte(c)
+					p.pos++
+					p.line++
+					break
+				}
+				if h.doc.expand && (c == '\\' || c == '`' || c == '$' && p.pos+1 < len(p.src) && strings.IndexByte("({", p.src[p.pos+1]) >= 0) {
+					end, err := partEnd(p.src, p.pos)
+					part := p.src[p.pos:end]
+					p.line += strings.Count(part, "\n")
+					p.pos = end
+					if err != "" {
+						p.incomplete = true
+						p.fail(err)
+					}
+					text.WriteString(part)
+					continue
+				}
+				text.WriteByte(c)
+				p.pos++
+			}
+		}
+		h.doc.text = text.String()
+	}
+}
+
+// unquote takes the quotes and backslashes out of a word without expanding anything in it: a
+// here-document's delimiter (<<'EOF', <<"EOF", <<\EOF and <<E"O"F all wait for the line EOF).
+func unquote(w string) string {
+	var b strings.Builder
+	for i := 0; i < len(w); i++ {
+		switch c := w[i]; c {
+		case '\\':
+			if i+1 < len(w) {
+				i++
+				b.WriteByte(w[i])
+			}
+		case '\'':
+			end := strings.IndexByte(w[i+1:], '\'')
+			if end < 0 {
+				end = len(w) - i - 1
+			}
+			b.WriteString(w[i+1 : i+1+end])
+			i += end + 1
+		case '"': // in "...", a backslash only escapes $ ` " \
+			for i++; i < len(w) && w[i] != '"'; i++ {
+				if w[i] == '\\' && i+1 < len(w) && strings.IndexByte("$`\"\\", w[i+1]) >= 0 {
+					i++
+				}
+				b.WriteByte(w[i])
+			}
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // simpleCommand reads the words and redirections of a simple command (ash's simplecmd), or a function
@@ -563,6 +681,9 @@ func (p *parser) lex() int {
 			p.pos++
 			p.line++
 			p.tok = tNL
+			if len(p.heredocs) > 0 { // their texts are the next lines
+				p.hereDocs()
+			}
 		case c == '(':
 			p.pos++
 			p.tok = tLP
@@ -602,7 +723,7 @@ func (p *parser) lexWord() int {
 			p.incomplete = p.incomplete || p.pos == len(p.src)
 			continue
 		}
-		if c == '\\' || c == '\'' || c == '"' || c == '`' || c == '$' && p.pos+1 < len(p.src) && strings.IndexByte("({'", p.src[p.pos+1]) >= 0 {
+		if c == '\\' || c == '\'' || c == '"' || c == '`' || c == '$' && !p.eofMark && p.pos+1 < len(p.src) && strings.IndexByte("({'", p.src[p.pos+1]) >= 0 {
 			end, err := partEnd(p.src, p.pos) // kept whole: quotes, $(...), ${...}, `...`
 			part := p.src[p.pos:end]
 			p.line += strings.Count(part, "\n")
@@ -639,6 +760,7 @@ func (p *parser) lexRedir(fd string) int {
 	}
 	r := redir{fd: 1, op: string(c)}
 	p.pos++
+	p.stripTabs = false
 	switch {
 	case c == '&': // &>
 		r.op = "&>"
@@ -649,8 +771,9 @@ func (p *parser) lexRedir(fd string) int {
 	case c == '<' && (next == '<' || next == '&' || next == '>'):
 		r.op += string(next)
 		p.pos++
-		if r.op == "<<" && p.pos < len(p.src) && p.src[p.pos] == '-' { // <<- (tabs stripped): same for us
+		if r.op == "<<" && p.pos < len(p.src) && p.src[p.pos] == '-' { // <<-: the text's tabs are dropped
 			p.pos++
+			p.stripTabs = true
 		}
 	}
 	if c == '<' {

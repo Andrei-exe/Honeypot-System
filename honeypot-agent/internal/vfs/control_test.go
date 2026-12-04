@@ -430,30 +430,36 @@ func TestContinuationLines(t *testing.T) {
 		{"echo 'x'\\\n\"y\"\n", "# > xy\n# ", "", 0},
 	}
 	for _, tt := range tests {
-		var out, errs strings.Builder
-		sh := NewShell()
-		sh.vars["PS1"] = "# "
-		code, exit := 0, false
-		for _, line := range strings.SplitAfter(tt.input, "\n") {
-			if line == "" {
-				break
-			}
-			out.WriteString(sh.Prompt())
-			if code, exit = sh.RunTo(strings.TrimSuffix(line, "\n"), &out, &errs); exit {
-				break
-			}
-		}
-		if !exit { // the input ends: ash shows its prompt, reads the end, and after an error the prompt again
-			out.WriteString(sh.Prompt())
-			before := errs.Len()
-			if code = sh.EndOfInput(&out, &errs); errs.Len() > before {
-				out.WriteString(sh.Prompt())
-			}
-		}
-		if out.String() != tt.out || errs.String() != tt.errs || code != tt.code {
-			t.Errorf("%q\n got: %q %q, exit code %d\nwant: %q %q, exit code %d", tt.input, out.String(), errs.String(), code, tt.out, tt.errs, tt.code)
+		if out, errs, code := typeLines(tt.input); out != tt.out || errs != tt.errs || code != tt.code {
+			t.Errorf("%q\n got: %q %q, exit code %d\nwant: %q %q, exit code %d", tt.input, out, errs, code, tt.out, tt.errs, tt.code)
 		}
 	}
+}
+
+// typeLines types input line by line into a login shell on a terminal, like the oracle's sh -i with
+// PS1='# ': out = the prompts and the output, errs = the errors, code = the exit code.
+func typeLines(input string) (string, string, int) {
+	var out, errs strings.Builder
+	sh := NewShell()
+	sh.vars["PS1"] = "# "
+	code, exit := 0, false
+	for _, line := range strings.SplitAfter(input, "\n") {
+		if line == "" {
+			break
+		}
+		out.WriteString(sh.Prompt())
+		if code, exit = sh.RunTo(strings.TrimSuffix(line, "\n"), &out, &errs); exit {
+			break
+		}
+	}
+	if !exit { // the input ends: ash shows its prompt, reads the end, and after an error the prompt again
+		out.WriteString(sh.Prompt())
+		before := errs.Len()
+		if code = sh.EndOfInput(&out, &errs); errs.Len() > before {
+			out.WriteString(sh.Prompt())
+		}
+	}
+	return out.String(), errs.String(), code
 }
 
 // A command that never ends (an open quote, more and more lines) waits at most maxPending bytes: then

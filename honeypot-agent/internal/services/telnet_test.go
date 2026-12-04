@@ -235,6 +235,18 @@ func TestTelnetLikeBusyBox(t *testing.T) {
 	if got := readUntil(t, r, "root@gateway:~# "); got != "do echo n$i; done\r\nn1\r\nn2\r\nroot@gateway:~# " {
 		t.Errorf("its second line: %q", got)
 	}
+	// a bot writing its script with a here-document: its lines get $PS2 too, then the script is there
+	script := []string{"cat > /tmp/b.sh <<EOF", "echo bot $HOME", "EOF"}
+	for _, line := range script[:2] {
+		fmt.Fprint(conn, line+"\r\n")
+		if got := readUntil(t, r, "\r\n> "); got != line+"\r\n> " { // ("> " alone is in the echo of "cat >")
+			t.Errorf("here-document line %q: %q", line, got)
+		}
+	}
+	fmt.Fprint(conn, "EOF\r\nsh /tmp/b.sh\r\n")
+	if got := readUntil(t, r, "bot /root\r\nroot@gateway:~# "); got != "EOF\r\nroot@gateway:~# sh /tmp/b.sh\r\nbot /root\r\nroot@gateway:~# " {
+		t.Errorf("the script written: %q", got)
+	}
 	fmt.Fprint(conn, "exit\r\n")
 	waitDone(t, done)
 
@@ -243,8 +255,16 @@ func TestTelnetLikeBusyBox(t *testing.T) {
 	if logins := ofType(events, "login_attempt"); len(logins) != 2 || logins[0].Credentials.Password != "secret" {
 		t.Errorf("login_attempt events: %+v", logins)
 	}
-	if commands := ofType(events, "command_exec"); len(commands) < 2 || commands[1].PayloadDetails.Command != "id" {
+	commands := ofType(events, "command_exec")
+	if len(commands) < 2 || commands[1].PayloadDetails.Command != "id" {
 		t.Errorf("command_exec events: %+v", commands)
+	}
+	var typed []string // each line typed is one event, the here-document's too
+	for _, c := range commands {
+		typed = append(typed, c.PayloadDetails.Command)
+	}
+	if !strings.Contains(strings.Join(typed, "\n"), strings.Join(script, "\n")+"\nsh /tmp/b.sh") {
+		t.Errorf("here-document lines logged: %q", typed)
 	}
 }
 

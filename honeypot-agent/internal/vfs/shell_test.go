@@ -689,6 +689,9 @@ func FuzzRun(f *testing.F) {
 		"f() { local a=$1 b; shift; [ $# -gt 0 ] && f \"$@\" || return 3; }; f a b c; echo $?; unset -f f; type f",
 		"if ! false; then { echo a; } 2>&1 | (read x; echo $x); elif true; then :; else until :; do :; done; fi",
 		"function g { g; }; g", "case x in (x|y) ;; esac; for; while do; f() {", "{ ( { (", "[[ a && b || c ]]; echo }",
+		// here-documents: quoted delimiters, <<-, several on a line, $(...) over the lines, unfinished
+		"cat <<A <<-'B' 3<<\"\" | while read x; do sh <<C; done\n$(echo a\nA)\n\t${x:-b\\\nB}`\nB\n\nC\n$x",
+		"f() { cat <<E$\n\\$X `id` $((1+2))\nE$\n}; f > /tmp/s <<<x; x=$(cat <<EOF\n)\nEOF\n); eval 'cat <<\\X\nX'",
 	} {
 		f.Add(seed)
 	}

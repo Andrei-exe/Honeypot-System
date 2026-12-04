@@ -298,6 +298,9 @@ func treeSize(n *node) int {
 	}
 	for _, r := range n.redirs {
 		size += len(r.target) + 32
+		if r.here != nil {
+			size += len(r.here.text)
+		}
 	}
 	for _, c := range n.list {
 		size += treeSize(c)
