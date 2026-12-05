@@ -103,8 +103,8 @@ func (s *Shell) ls(args []string) (string, int, bool) {
 			dirs = append(dirs, t)
 		case isFile || s.isDir(p):
 			files = append(files, lsEntry{t, p})
-		default:
-			out.WriteString("ls: " + t + ": No such file or directory\n")
+		default: // on stderr, apart from what was found
+			s.warn("ls: " + t + ": No such file or directory\n")
 			code = 1
 		}
 	}

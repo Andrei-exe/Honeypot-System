@@ -796,6 +796,10 @@ func TestLs(t *testing.T) {
 		{"ls -1 /var", "log\nrun\nspool\ntmp\nwww\n"},
 		{"ls --color=auto /var", blue("log") + "    " + blue("run") + "    " + blue("spool") + "  " + blue("tmp") + "    " + blue("www") + "\n"}, // --color=auto beats LS_COLORS on a terminal
 		{"ls /nope /etc/hostname", "ls: /nope: No such file or directory\n/etc/hostname\n"},
+		{"ls /nope /bin/sh 2>/dev/null; echo $?", "/bin/sh\n1\n"}, // the error on stderr, what was found on stdout
+		{"ls /nope /bin/sh >/dev/null; echo $?", "ls: /nope: No such file or directory\n1\n"},
+		{"ls /nope /root /bin/sh 2>&1 | cat", "ls: /nope: No such file or directory\n/bin/sh\n\n/root:\n"},
+		{"ls -l /nope /bin/sh 2>/dev/null | wc -l", "1\n"},
 		{"ls /var/run /etc/hostname", "/etc/hostname\n\n/var/run:\ndropbear.pid  lighttpd.pid\n"},
 		{"ls /var/run /var/log", "/var/log:\nmessages\n\n/var/run:\ndropbear.pid  lighttpd.pid\n"},
 
