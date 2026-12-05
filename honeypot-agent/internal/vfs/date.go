@@ -2,6 +2,7 @@ package vfs
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -202,20 +203,21 @@ func scanDate(s, format string) (nums []int, end byte, count int) {
 				i++
 			}
 			start := i
-			for i < limit && s[i] >= '0' && s[i] <= '9' {
-				i++
+			var v uint64 // uClibc reads 64 bits: past 2^64-1 it stays there, a minus takes at most 2^63
+			for ; i < limit && s[i] >= '0' && s[i] <= '9'; i++ {
+				if d := uint64(s[i] - '0'); v > (math.MaxUint64-d)/10 {
+					v = math.MaxUint64
+				} else {
+					v = v*10 + d
+				}
 			}
 			if i == start {
 				return
 			}
-			v, err := strconv.ParseUint(s[start:i], 10, 32)
-			if err != nil {
-				v = 1<<32 - 1 // (strtoul: the largest it can say)
-			}
-			n := int(v)
 			if neg {
-				n = -n
+				v = -min(v, 1<<63)
 			}
+			n := int(int32(uint32(v))) // (%u into an int of struct tm: its low 32 bits)
 			nums, count = append(nums, n), count+1
 		}
 	}
