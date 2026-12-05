@@ -174,7 +174,9 @@ services:
       dockerfile: cmd/loadgen/Dockerfile
     # hold = tine sesiuni deschise; fill = la fel, dar umple "discul" si variabilele fiecarui shell (RAM maxim);
     # brute = logari SSH gresite in bucla;
-    # http = atacuri web variate in bucla (logari, scannere, exploit-uri) (vezi README "Load testing")
+    # http = atacuri web variate in bucla (logari, scannere, exploit-uri);
+    # tarpit = 10 conexiuni pe fiecare port de tarpit, tinute deschise (tarpit-ul primeste 3 per IP, 100 per port)
+    # (vezi README "Load testing")
     command: ["-mode", "${LOADGEN_MODE:-hold}", "-seconds", "${LOADGEN_SECONDS:-25}"]
     networks:
       - honeynet   # langa agent, ca sa-l atace direct cu IP-uri diferite

@@ -246,7 +246,7 @@ Choose what it does with environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `LOADGEN_MODE` | `hold` | `hold` logs in on every service and keeps the sessions open; `fill` does the same, but every SSH and Telnet session also fills its fake disk and variables to their limits (the most memory the agent can need); `brute` runs SSH logins with a wrong password in a loop; `http` sends a mix of web attacks in a loop |
+| `LOADGEN_MODE` | `hold` | `hold` logs in on every service and keeps the sessions open; `fill` does the same, but every SSH and Telnet session also fills its fake disk and variables to their limits (the most memory the agent can need); `brute` runs SSH logins with a wrong password in a loop; `http` sends a mix of web attacks in a loop; `tarpit` opens 10 connections to each tarpit port and keeps them open |
 | `LOADGEN_SECONDS` | `25` | How long to hold the sessions or run the loops |
 
 For example, `LOADGEN_MODE=http docker compose up --scale loadgen=20 loadgen` on Linux or macOS. On Windows, set the variable first: `set LOADGEN_MODE=http` (cmd) or `$env:LOADGEN_MODE="http"` (PowerShell).
@@ -270,6 +270,14 @@ User names, passwords and user agents vary. The payloads are harmless: every add
 - `logins`: the answered requests that carried a password (`login_attempt` events);
 - `unexpected`: answers with a different status than the agent should send. It must be 0; otherwise the first one is printed;
 - `errors`: requests without an answer, with the first error printed. About 4 per second per copy is normal, as `EOF` or `connection reset by peer`. A bot that comes back less than a second after its previous connection opened finds that place still taken, so the agent refuses it. The bot then waits a second before it tries again.
+
+In `tarpit` mode the line looks like `tarpit 25s: 7023 held=3 refused=7 closed=0 failed=0 bytes=9 | 7547 held=3 refused=7 ...`, one part per tarpit port (inside the agent's container, 7023 is the tarpit's 2323). On 7547 each connection first sends a harmless TR-064-style exploit, as Mirai variants do; on 7023 it sends nothing and waits, as Mirai does. The fields:
+
+- `held`: the connection got the tarpit's bytes and was still open at the end. The tarpit holds at most 3 per IP on each port, so one copy should show 3;
+- `refused`: closed at once, without a byte: a tarpit limit (3 per IP, 100 per port). With 35 copies, the held connections add up to 100 per port and 5 are refused for the port limit;
+- `closed`: held for a while, then closed by the agent before the end;
+- `failed`: no connection, or no first byte within 2 seconds;
+- `bytes`: the tarpit's bytes received by the held connections, one right away and then one every 10 seconds each (`bytes=9` for 3 connections over 25 seconds).
 
 Watch the agent with `docker stats` in another terminal. The generated sessions are recorded like real attacks, from `172.x` addresses, so they show up on the dashboard. Do not run the generator on a production sensor.
 
