@@ -1,7 +1,6 @@
 from sessions import STAGES
 from scoring import score_to_severity
-
-SEVERITY_ORDER = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+from recommendations import recommend
 
 
 def add_unique(items, value):
@@ -9,8 +8,13 @@ def add_unique(items, value):
         items.append(value)
 
 
-def attacker_profile(ip, summaries, alerts, total_alerts):
-    """Fisa unui atacator, din sesiunile si alertele lui. None daca nu stim nimic despre IP."""
+def attacker_profile(ip, summaries, alerts, totals):
+    """Fisa unui atacator. None daca nu stim nimic despre IP.
+
+    summaries = sesiunile lui; alerts = ultimele lui alerte (ore, protocoale, tara);
+    totals = din TOATE alertele lui (storage.ip_totals): cate sunt, scorul adunat, scorul cel mai
+    mare si regulile. Asa scorul si cea mai grava severitate nu se pierd cand IP-ul are peste 500
+    de alerte (un login reusit, CRITICAL, urmat de 500 de porturi scanate nu mai arata LOW)."""
     if not summaries and not alerts:
         return None
 
@@ -38,17 +42,9 @@ def attacker_profile(ip, summaries, alerts, total_alerts):
         for stage in summary["stages"]:
             reached.add(stage)
 
-    worst = "NONE"
-    threat_score = 0
-    recommendations = []
     geo = None
     for alert in alerts:
-        severity = alert.get("severity", "NONE")
-        if SEVERITY_ORDER.get(severity, 0) > SEVERITY_ORDER[worst]:
-            worst = severity
-        threat_score += alert.get("score", 0)
         add_unique(protocols, alert.get("protocol"))
-        add_unique(recommendations, alert.get("recommendation"))
         timestamp = alert.get("timestamp")
         if timestamp and (first_seen is None or timestamp < first_seen):
             first_seen = timestamp
@@ -56,6 +52,10 @@ def attacker_profile(ip, summaries, alerts, total_alerts):
             last_seen = timestamp
         if geo is None:
             geo = alert.get("geo")
+
+    recommendations = []
+    for rule in totals["rules"]:
+        add_unique(recommendations, recommend(rule))
 
     stages = []
     for stage in STAGES:
@@ -74,9 +74,9 @@ def attacker_profile(ip, summaries, alerts, total_alerts):
         "commands": commands[:50],
         "downloads": downloads,
         "stages": stages,
-        "total_alerts": total_alerts,
-        "worst_severity": worst,
-        "threat_score": threat_score,
-        "overall_severity": score_to_severity(threat_score),
+        "total_alerts": totals["count"],
+        "worst_severity": score_to_severity(totals["max_score"]),
+        "threat_score": totals["score"],
+        "overall_severity": score_to_severity(totals["score"]),
         "recommendations": recommendations,
     }

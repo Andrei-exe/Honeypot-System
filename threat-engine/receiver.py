@@ -6,14 +6,15 @@
 #   GET /api/attackers/<ip>    fisa unui atacator
 #   GET /api/campaigns         grupuri de atacatori legati intre ei (botnet-uri)
 #   GET /api/families          atacatori grupati dupa comportament (clustering)
-#   GET /api/blocklist         lista de IP-uri de blocat (?fmt=plain|nftables|fail2ban)
-#   GET /api/navigator         layer JSON pentru MITRE ATT&CK Navigator
+#   GET /api/blocklist         IP-urile de blocat, din toate alertele (?fmt=plain|nftables|fail2ban)
+#   GET /api/navigator         layer JSON pentru MITRE ATT&CK Navigator, din toate alertele
 # Pagina web (dashboard-ul) e separata, in dashboard/ - ea cere datele de aici.
 #
 # Toata logica e in engine.py (aceeasi si pentru main.py); aici e doar HTTP.
 # Datele interne folosesc coduri ("persistence"); raspunsurile pun langa ele textele
 # pe care le asteapta dashboard-ul ("persistenta"), vezi texts.py.
 # Datele: baza SQLite (DB_FILE) + jurnalul received_events.jsonl (EVENTS_FILE), vezi storage.py.
+# Serverul HTTP e waitress (serverul din Flask, app.run, e doar pentru dezvoltare).
 
 import hmac
 import os
@@ -21,9 +22,10 @@ import sqlite3
 import sys
 
 from flask import Flask, jsonify, request, Response
+from waitress import serve
 from engine import Engine
 from storage import SqliteStorage
-from blocklist import build_blocklist
+from blocklist import format_blocklist
 from attack_techniques import navigator_layer
 from geo import geo_available, GEOIP_DB
 from sessions import kill_chain_funnel
@@ -142,15 +144,13 @@ def get_families():
 @app.get("/api/blocklist")
 def get_blocklist():
     fmt = request.args.get("fmt", default="plain")
-    _, alerts = engine.alerts()
-    text = build_blocklist(alerts, fmt)
+    text = format_blocklist(engine.blocklist(), fmt)
     return Response(text + "\n", mimetype="text/plain")
 
 
 @app.get("/api/navigator")
 def get_navigator():
-    _, alerts = engine.alerts()
-    return jsonify(navigator_layer(alerts)), 200
+    return jsonify(navigator_layer(engine.rule_counts())), 200
 
 
 loaded = engine.load()
@@ -162,4 +162,5 @@ if __name__ == "__main__":
     if not geo_available():
         print(f"[!] fara GeoIP: lipseste biblioteca geoip2 sau fisierul {GEOIP_DB} (alertele n-au tara/orasul)")
     print(f"receiver pornit pe http://localhost:{PORT} | baza {DB_FILE} | jurnal {EVENTS_FILE}")
-    app.run(host="0.0.0.0", port=PORT)
+    # 4 thread-uri fixe (nu unul nou per cerere): scrierile oricum merg pe rand (lock-ul din engine.py)
+    serve(app, host="0.0.0.0", port=PORT, threads=4)

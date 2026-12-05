@@ -4,7 +4,7 @@
 # actualizeaza la fiecare lot de la agent, fara sa recitesca evenimentele vechi ale sesiunii.
 # Aceeasi fisa iese si daca primeste toate evenimentele deodata (session_summary).
 
-from filters import command_words, parse_time
+from filters import command_words, parse_time, same_spacing
 
 # etapele kill chain, in ordine. Coduri fixe: textul afisat e in texts.py (STAGE_LABELS).
 STAGES = ["connect", "login_attempt", "login_success", "commands", "download", "persistence"]
@@ -115,7 +115,7 @@ def add_events(summary, events):
 
         elif event_type == "command_exec" and "login_success" in summary["stages"]:
             add_stage(summary, "commands")
-            command = (payload.get("command") or "").lower()
+            command = same_spacing(payload.get("command") or "")   # ca la reguli (filters.py)
             if is_download(command, payload):
                 add_stage(summary, "download")
             if is_persistence(command):

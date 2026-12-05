@@ -22,12 +22,20 @@ from filters import is_internal
 from sessions import new_summary, add_events
 
 # Creste la orice schimbare de tabele / indexuri: o baza mai veche nu se deschide, se reface din jurnal.
-SCHEMA_VERSION = 2
+# Exceptie: o schimbare doar de indexuri (aceleasi date) se face pe loc, vezi UPGRADES.
+SCHEMA_VERSION = 3
+
+# versiunea veche -> ce se sterge inainte ca SCHEMA sa creeze indexurile noi (cateva secunde, o data)
+UPGRADES = {
+    2: ["DROP INDEX IF EXISTS alerts_by_ip"],   # v3: alerts_by_ip are si scorul, plus alerts_by_rule
+}
 
 # STRICT: SQLite refuza un text intr-o coloana INTEGER (fara el, accepta orice in orice coloana).
 # Indexurile sunt alese dupa masuratori pe 1 milion de evenimente: fara ele, statisticile dureaza ~1s.
 # Fara index care incepe cu "internal" pe alerts: SQLite l-ar alege pentru "ultimele 500 de alerte"
 # si ar sorta tot tabelul (masurat: 1,8 ms -> 311 ms).
+# alerts_by_ip are si scorul, alerts_by_rule are tot ce trebuie: blocklist-ul si harta ATT&CK se
+# calculeaza din TOATE alertele doar din index (1 milion de alerte: 5,6 s -> 0,2 s si 0,85 s -> 0,09 s).
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     event_id   TEXT PRIMARY KEY,
@@ -64,7 +72,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS events_by_type ON events (event_type, internal, username, password);
 CREATE INDEX IF NOT EXISTS events_by_time ON events (internal, timestamp);
-CREATE INDEX IF NOT EXISTS alerts_by_ip ON alerts (source_ip, internal);
+CREATE INDEX IF NOT EXISTS alerts_by_ip ON alerts (source_ip, internal, score);
+CREATE INDEX IF NOT EXISTS alerts_by_rule ON alerts (rule, internal);
 CREATE INDEX IF NOT EXISTS alerts_by_kind ON alerts (severity, protocol, internal);
 CREATE INDEX IF NOT EXISTS alerts_by_country ON alerts (country, internal);
 CREATE INDEX IF NOT EXISTS sessions_by_ip ON sessions (source_ip);
@@ -79,7 +88,8 @@ def utc_text(timestamp):
     """'2026-10-23T12:16:05+02:00' -> '2026-10-23T10:16:05.000Z': acelasi format ca la agent, ca
     ORDER BY / >= pe timestamp sa fie corecte si pentru evenimentele scrise altfel (mock, generatoare)."""
     when = parse_time(timestamp).astimezone(timezone.utc)
-    return when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}Z"
+    # isoformat, nu strftime("%Y"): pe Linux, %Y scrie anul 999 ca "999", nu "0999" (ordinea s-ar strica)
+    return when.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def append_lines(path, items, ascii_only=False):
@@ -119,12 +129,13 @@ class SqliteStorage:
 
         version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         tables = self.conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
-        if tables and version != SCHEMA_VERSION:
+        if tables and version != SCHEMA_VERSION and version not in UPGRADES:
             self.conn.close()
             raise RuntimeError(f"{db_file} are tabele vechi (versiunea {version}, codul vrea {SCHEMA_VERSION}): "
                                f"refa baza din jurnal cu rebuild_db.py (vezi README)")
-        self.conn.executescript(SCHEMA)
-        self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        # o singura tranzactie: daca pica la jumatate, baza ramane la versiunea veche si se reia la pornire
+        script = "".join(sql + ";\n" for sql in UPGRADES.get(version, [])) if tables else ""
+        self.conn.executescript(f"BEGIN;\n{script}{SCHEMA}\nPRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;")
 
         # o baza ":memory:" exista doar in conexiunea ei: acolo citim tot prin ea
         self.reader = self.conn if db_file == ":memory:" else open_db(db_file)
@@ -240,6 +251,31 @@ class SqliteStorage:
             "top_countries": top(top_countries, "country"),
             "top_credentials": top(top_credentials, "credentials"),
         }
+
+    def ip_scores(self, include_internal, min_score):
+        """IP-urile cu scorul adunat din TOATE alertele >= min_score: [(ip, scor)], descrescator
+        (la egalitate, cel vazut primul). Pentru blocklist: un IP periculos nu iese din lista
+        doar pentru ca au venit 500 de alerte noi dupa el."""
+        where, args = visible(include_internal)
+        return self.read(f"SELECT source_ip, SUM(score) FROM alerts WHERE {where} GROUP BY source_ip"
+                         " HAVING SUM(score) >= ? ORDER BY SUM(score) DESC, MIN(rowid)", args + (min_score,))
+
+    def ip_totals(self, include_internal, ip):
+        """Fisa unui IP, din TOATE alertele lui (nu doar ultimele 500): cate sunt, scorul adunat,
+        scorul cel mai mare (= cea mai grava severitate) si regulile, in ordinea primei aparitii."""
+        where, args = visible(include_internal)
+        args += (ip,)
+        count, score, top = self.read(f"SELECT COUNT(*), COALESCE(SUM(score), 0), COALESCE(MAX(score), 0)"
+                                      f" FROM alerts WHERE {where} AND source_ip = ?", args)[0]
+        rules = self.read(f"SELECT rule FROM alerts WHERE {where} AND source_ip = ? GROUP BY rule"
+                          " ORDER BY MIN(rowid)", args)
+        return {"count": count, "score": score, "max_score": top, "rules": [rule for (rule,) in rules]}
+
+    def rule_counts(self, include_internal):
+        """De cate ori a dat alerta fiecare regula, din TOATE alertele: {'brute_force': 12, ...}"""
+        where, args = visible(include_internal)
+        return dict(self.read(f"SELECT rule, COUNT(*) FROM alerts WHERE {where} GROUP BY rule"
+                              " ORDER BY MIN(rowid)", args))
 
     def alert_count(self, include_internal, ip=None):
         where, args = visible(include_internal)

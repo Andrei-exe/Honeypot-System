@@ -34,6 +34,7 @@ RULE_LABELS = {
     "system_discovery": "afla ce sistem e",
     # web
     "web_log4shell": "Log4Shell",
+    "web_shellshock": "Shellshock",
     "web_command_injection": "incearca sa ruleze comenzi",
     "web_sql_injection": "SQL injection",
     "web_code_injection": "incearca sa ruleze cod",
@@ -50,6 +51,13 @@ RULE_LABELS = {
 
 COMMAND_TEMPLATE = "{label} ({match}): {command}"
 HTTP_TEMPLATE = "{label} ({match}) pe ruta: {path}"
+# gasit in alt loc decat adresa: "Log4Shell (${jndi: in User-Agent) pe ruta: /"
+# (acelasi tipar "... pe ruta: ...": dashboard-ul il traduce la fel, vezi dashboard/services/translate.py)
+HTTP_FIELD_TEMPLATE = "{label} ({match} in {field}) pe ruta: {path}"
+HTTP_FIELD_LABELS = {
+    "user_agent": "User-Agent",
+    "body": "body",
+}
 
 # regulile cu text propriu. {command}, {url}, {path}, {user}, {password}, {port} vin din eveniment,
 # restul din detaliile alertei (count, minutes, file, secret).

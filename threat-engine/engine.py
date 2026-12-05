@@ -25,6 +25,7 @@ from filters import check_event, check_login, is_internal, build_alert, alert_vi
 from profiles import attacker_profile
 from correlation import correlate
 from clustering import cluster
+from blocklist import MIN_SCORE
 
 RECENT_ALERTS = 500   # cate alerte vede dashboard-ul (cele mai noi)
 MAX_SESSIONS = 2000   # pe cate sesiuni (cele mai noi) se calculeaza palnia, campaniile si familiile
@@ -151,14 +152,23 @@ class Engine:
         summaries = self.summaries(ip)
         alerts = [alert_view(alert, event)
                   for alert, event in self.storage.recent_alerts(self.recent_limit, self.include_internal, ip)]
-        total = self.storage.alert_count(self.include_internal, ip)
-        return attacker_profile(ip, summaries, alerts, total)
+        return attacker_profile(ip, summaries, alerts, self.storage.ip_totals(self.include_internal, ip))
 
     def campaigns(self):
         return self.cached("campaigns", lambda: correlate(self.summaries()), self.cache_seconds)
 
     def families(self):
         return self.cached("families", lambda: cluster(self.summaries()), self.cache_seconds)
+
+    def blocklist(self):
+        """[(ip, scor adunat)] pentru IP-urile de blocat, din TOATE alertele (nu doar ultimele 500)."""
+        return self.cached("blocklist", lambda: self.storage.ip_scores(self.include_internal, MIN_SCORE),
+                           self.cache_seconds)
+
+    def rule_counts(self):
+        """De cate ori a dat alerta fiecare regula, din TOATE alertele (pentru ATT&CK Navigator)."""
+        return self.cached("rule_counts", lambda: self.storage.rule_counts(self.include_internal),
+                           self.cache_seconds)
 
     def cached(self, name, compute, max_age):
         """Rezultatul lui compute(), refolosit cat timp datele nu s-au schimbat, si oricum cel mult

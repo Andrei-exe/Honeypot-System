@@ -11,7 +11,7 @@ from reader import read_events, DATA_FILE
 from engine import Engine
 from storage import SqliteStorage
 from sessions import kill_chain_funnel
-from blocklist import build_blocklist
+from blocklist import format_blocklist
 from attack_techniques import navigator_layer
 from texts import STAGE_LABELS, present_stages, present_campaign, present_family
 
@@ -130,9 +130,9 @@ def main():
     # fisiere pentru prezentare: harta ATT&CK si lista de blocare
     try:
         with open(NAVIGATOR_FILE, "w", encoding="utf-8") as f:
-            json.dump(navigator_layer(alerts), f, indent=2, ensure_ascii=False)
+            json.dump(navigator_layer(engine.rule_counts()), f, indent=2, ensure_ascii=False)
         with open(BLOCKLIST_FILE, "w", encoding="utf-8") as f:
-            f.write(build_blocklist(alerts) + "\n")
+            f.write(format_blocklist(engine.blocklist()) + "\n")
         print(f"\n[+] layer ATT&CK scris in: {NAVIGATOR_FILE}")
         print(f"[+] lista de blocare scrisa in: {BLOCKLIST_FILE}")
     except IOError as e:

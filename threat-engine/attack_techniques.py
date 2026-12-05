@@ -26,8 +26,8 @@ TECHNIQUES = [
     (["system_discovery", "busybox_probe", "shell_probe"], "T1082", "System Information Discovery"),
     (["user_discovery"], "T1033", "System Owner/User Discovery"),
     (["network_scan", "port_probe"], "T1046", "Network Service Discovery"),
-    (["web_log4shell", "web_sql_injection", "web_command_injection", "web_code_injection"],
-     "T1190", "Exploit Public-Facing Application"),
+    (["web_log4shell", "web_shellshock", "web_sql_injection", "web_command_injection",
+      "web_code_injection"], "T1190", "Exploit Public-Facing Application"),
     (["web_webshell_probe"], "T1505.003", "Web Shell"),
     (["python_exec", "perl_exec"], "T1059", "Command and Scripting Interpreter"),
     (["decode_payload"], "T1140", "Deobfuscate/Decode Files"),
@@ -37,7 +37,9 @@ TECHNIQUES = [
 ]
 
 BY_RULE = {}
+NAMES = {}
 for rules, code, name in TECHNIQUES:
+    NAMES[code] = name
     for rule in rules:
         BY_RULE[rule] = (code, name)
 
@@ -47,27 +49,26 @@ def technique_for(rule):
     return BY_RULE.get(rule)
 
 
-def navigator_layer(alerts, name="Honeypot - tehnici observate"):
+def navigator_layer(rule_counts, name="Honeypot - tehnici observate"):
     """Construieste fisierul JSON pentru ATT&CK Navigator, cu tehnicile prinse.
 
-    Primeste alertele asa cum le vede dashboard-ul (alert_view), cu technique si technique_name.
+    Primeste de cate ori a dat alerta fiecare regula, din TOATE alertele (storage.rule_counts):
+    {"brute_force": 12, "login_success": 3}. Mai multe reguli pot avea aceeasi tehnica: se aduna.
     Scorul fiecarei tehnici = de cate ori am vazut-o (coloreaza matricea ca o harta de caldura).
     Il deschizi pe https://mitre-attack.github.io/attack-navigator/ -> Open Existing Layer.
     """
     counts = Counter()
-    names = {}
-    for alert in alerts:
-        code = alert.get("technique")
-        if code:
-            counts[code] += 1
-            names[code] = alert.get("technique_name") or ""
+    for rule, count in rule_counts.items():
+        found = technique_for(rule)
+        if found:
+            counts[found[0]] += count
 
     techniques = []
     for code, count in counts.most_common():
         techniques.append({
             "techniqueID": code,
             "score": count,
-            "comment": names[code],
+            "comment": NAMES[code],
         })
 
     return {

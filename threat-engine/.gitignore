@@ -1,2 +1,9 @@
 *.json
 *.jsonl
+# copiile bazei facute de rebuild_db.py (honeypot.db.old-<data>, cu -wal / -shm): *.db din
+# .gitignore-ul principal nu le prinde, dar au aceleasi parole si IP-uri ale atacatorilor
+*.db.old-*
+# scris de main.py: IP-urile atacatorilor
+blocklist.txt
+# baza GeoIP de la MaxMind: licenta nu ne lasa s-o publicam
+*.mmdb

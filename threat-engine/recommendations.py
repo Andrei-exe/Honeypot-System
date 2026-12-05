@@ -15,6 +15,7 @@ RECOMMENDATIONS = [
     (["read_shadow", "read_passwd"], "Restrange accesul la fisierele de sistem si nu folosi conturi cu drepturi de root."),
     (["busybox_probe", "shell_probe"], "Schimba parolele din fabrica ale routerelor si camerelor; dezactiveaza Telnet."),
     (["web_log4shell"], "Actualizeaza Log4j la o versiune reparata si blocheaza LDAP/RMI spre exterior."),
+    (["web_shellshock"], "Actualizeaza bash si nu lasa scripturi CGI vechi expuse pe internet."),
     (["web_sql_injection"], "Foloseste interogari parametrizate in aplicatie si un WAF in fata ei."),
     (["web_command_injection", "web_code_injection"], "Nu trimite niciodata date de la utilizator direct in comenzi sau in eval()."),
     (["python_exec", "perl_exec"], "Urmareste procesele: un serviciu web sau SSH n-ar trebui sa porneasca python/perl."),

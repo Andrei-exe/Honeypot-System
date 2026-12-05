@@ -76,7 +76,14 @@ def find_problem(item):
         return "unknown:event_type"
     if item["protocol"] not in PROTOCOLS:
         return "unknown:protocol"
-    if parse_time(item["timestamp"]) is None:
+    when = parse_time(item["timestamp"])
+    if when is None:
+        return "bad:timestamp"
+    try:
+        # "0001-01-01T00:00:00+01:00" e o data valida, dar in UTC ar fi anul 0: salvarea ar crapa
+        # la fiecare retrimitere si ar bloca tot lotul (ca textul de mai jos)
+        when.astimezone(timezone.utc)
+    except OverflowError:
         return "bad:timestamp"
     try:
         ipaddress.ip_address(item["source_ip"])

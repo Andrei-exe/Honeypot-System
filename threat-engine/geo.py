@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 
 try:
     import geoip2.database
@@ -11,7 +12,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 GEOIP_DB = os.environ.get("GEOIP_DB", os.path.join(BASE_DIR, "GeoLite2-City.mmdb"))
 
 reader = None
-cache = {}
 
 
 def geo_available():
@@ -26,25 +26,22 @@ def open_reader():
     return reader
 
 
+# Tinem minte ultimele 50.000 de IP-uri cautate (cativa MB): botii revin des, dar un dictionar
+# fara limita ar creste la nesfarsit pe un server care ruleaza luni intregi.
+@lru_cache(maxsize=50_000)
 def geo_lookup(ip):
     """Tara, orasul si coordonatele unui IP. None daca nu stim (IP privat, lipsa bazei)."""
-    if ip in cache:
-        return cache[ip]
-
-    result = None
     db = open_reader()
-    if db is not None and ip:
-        try:
-            answer = db.city(ip)
-            result = {
-                "country_code": answer.country.iso_code,
-                "country": answer.country.name,
-                "city": answer.city.name,
-                "lat": answer.location.latitude,
-                "lon": answer.location.longitude,
-            }
-        except (geoip2.errors.AddressNotFoundError, ValueError):
-            result = None
-
-    cache[ip] = result
-    return result
+    if db is None or not ip:
+        return None
+    try:
+        answer = db.city(ip)
+    except (geoip2.errors.AddressNotFoundError, ValueError):
+        return None
+    return {
+        "country_code": answer.country.iso_code,
+        "country": answer.country.name,
+        "city": answer.city.name,
+        "lat": answer.location.latitude,
+        "lon": answer.location.longitude,
+    }
