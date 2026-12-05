@@ -1,17 +1,17 @@
-# Pornire (din radacina repo-ului):  docker compose up -d --build
-# Dashboard-ul:                       http://127.0.0.1:8050
-# Evenimentele, live (doar JSON):     docker logs -f honeypot-agent 2>nul        (cmd; in PowerShell: 2>$null)
-# Ce primeste Python-ul + alertele:   docker logs -f threat-engine
-# Cererile dashboard-ului:            docker logs -f dashboard
-# Mesajele tuturor, amestecate:       docker compose logs -f
-# Oprire:                             docker compose down
+# Start (from the repository root):  docker compose up -d --build
+# Dashboard:                          http://127.0.0.1:8050
+# Live events (JSON only):            docker logs -f honeypot-agent 2>nul        (cmd; in PowerShell: 2>$null)
+# What Python receives + the alerts:  docker logs -f threat-engine
+# The dashboard's requests:           docker logs -f dashboard
+# Everyone's messages, mixed:         docker compose logs -f
+# Stop:                               docker compose down
 #
-# Setarile (porturi, token...) vin din fisierul .env, daca exista (vezi .env.example).
-# Fara .env merg valorile de dupa ":-" de mai jos.
+# Settings (ports, token...) come from the .env file, if there is one (see .env.example).
+# Without .env, the values after ":-" below apply.
 
-# Numele proiectului e fix. Altfel compose il ia din numele folderului in care e clonat
-# repo-ul, iar numele volumelor depinde de el (honeypot-system_agent-data = cheia SSH):
-# alt folder = volum nou = alta cheie SSH = alt fingerprint.
+# The project name is fixed. Otherwise compose takes it from the name of the folder the repository
+# is cloned into, and the volume names depend on it (honeypot-system_agent-data = the SSH key):
+# another folder = a new volume = another SSH key = another fingerprint.
 name: honeypot-system
 
 services:
@@ -19,74 +19,74 @@ services:
     build: ./honeypot-agent
     container_name: honeypot-agent
     ports:
-      # "IP:port_pe_PC:port_in_container"
-      # Implicit: doar de pe PC-ul tau (127.0.0.1) si aceleasi porturi ca la `go run .`.
-      # Pe VPS, in .env: BIND_IP=0.0.0.0, FTP_PORT=21, SSH_PORT=22, TELNET_PORT=23, HTTP_PORT=80,
+      # "IP:port_on_the_host:port_in_the_container"
+      # Default: only from your own PC (127.0.0.1), with the same ports as `go run .`.
+      # On a VPS, in .env: BIND_IP=0.0.0.0, FTP_PORT=21, SSH_PORT=22, TELNET_PORT=23, HTTP_PORT=80,
       # TARPIT_TELNET_PORT=2323.
       - "${BIND_IP:-127.0.0.1}:${FTP_PORT:-2121}:2121"
       - "${BIND_IP:-127.0.0.1}:${SSH_PORT:-2222}:2222"
       - "${BIND_IP:-127.0.0.1}:${TELNET_PORT:-2323}:2323"
       - "${BIND_IP:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
-      # Tarpit-ul (porturi fara serviciu real, unde bat botii): tine conexiunea, un byte la 10s.
-      # In container 7023, pentru ca 2323 e al Telnet-ului; pe PC tot 7023, pe VPS 2323 (al doilea port al lui Mirai).
+      # The tarpit (ports with no real service, where bots knock): holds the connection, one byte every 10 s.
+      # 7023 in the container, since 2323 is Telnet's; 7023 on the PC too, 2323 on a VPS (Mirai's second port).
       - "${BIND_IP:-127.0.0.1}:${TARPIT_TELNET_PORT:-7023}:7023"
       - "${BIND_IP:-127.0.0.1}:${TARPIT_TR069_PORT:-7547}:7547"   # TR-069
     environment:
-      # implicit: la threat-engine de mai jos (containerele se gasesc dupa numele serviciului)
+      # default: the threat-engine below (containers find each other by service name)
       SHIPPER_URL: ${SHIPPER_URL:-http://threat-engine:8000/api/events}
-      # aceeasi parola ca la threat-engine (AGENT_TOKEN din .env)
+      # the same secret as the threat-engine's (AGENT_TOKEN from .env)
       SHIPPER_TOKEN: ${AGENT_TOKEN:-}
-      # IP-ul public al serverului (pe VPS): apare in SSH_CONNECTION, ca la Dropbear. Gol = fara SSH_CONNECTION /
-      # SSH_CLIENT (agentul vede doar IP-ul intern al containerului, care ne-ar da de gol)
+      # The server's public IP (on a VPS): shown in SSH_CONNECTION, as Dropbear does. Empty = no SSH_CONNECTION /
+      # SSH_CLIENT (the agent only sees the container's internal IP, which would give us away)
       PUBLIC_IP: ${PUBLIC_IP:-}
-      # Go nu stie singur de mem_limit. Cu asta, GC-ul strange mai des cand heap-ul se apropie
-      # de 200MiB (~80% din 256m), in loc sa-l lase sa creasca pana il omoara kernelul.
+      # Go does not know about mem_limit by itself. With this, the GC collects more often as the heap
+      # nears 200MiB (~80% of 256m), instead of letting it grow until the kernel kills the process.
       GOMEMLIMIT: 200MiB
     extra_hosts:
-      # host.docker.internal = PC-ul tau, si pe Linux (pe Docker Desktop merge oricum).
-      # Doar daca vrei sa trimiti la un receiver.py pornit direct pe PC (vezi .env.example).
-      # Cu deploy/egress-firewall.sh activ (pe server) NU merge: host-ul e blocat intentionat.
+      # host.docker.internal = your PC, on Linux too (Docker Desktop has it anyway).
+      # Only needed to send events to a receiver.py running directly on the PC (see .env.example).
+      # With deploy/egress-firewall.sh active (on a server) it does NOT work: the host is blocked on purpose.
       - "host.docker.internal:host-gateway"
-    # Server DNS inexistent -> agentul nu poate rezolva nume de pe internet (altfel DNS-ul ar fi
-    # un canal ascuns de iesire, pe care regulile de firewall nu-l prind: Docker trimite cererile
-    # din numele host-ului). Numele containerelor (threat-engine) le rezolva Docker direct, merg.
+    # A DNS server that does not exist -> the agent cannot resolve internet names (otherwise DNS would
+    # be a hidden way out that the firewall rules don't catch: Docker sends the queries on the host's
+    # behalf). Container names (threat-engine) are resolved by Docker itself, so they still work.
     dns:
       - 127.0.0.1
     volumes:
-      # cheia SSH sta aici -> acelasi fingerprint si dupa rebuild (altfel ne-am da de gol)
+      # the SSH key lives here -> the same fingerprint after a rebuild (otherwise we would give ourselves away)
       - agent-data:/data
     networks:
-      - honeynet   # reteaua „din fata”, cu porturile publicate pentru atacatori
-      - backend    # ca sa ajunga la threat-engine
+      - honeynet   # the network "in front", with the ports published for attackers
+      - backend    # to reach the threat-engine
     depends_on:
-      - threat-engine   # porneste intai threat-engine (shipper-ul oricum reincearca daca nu e gata)
-    # La `docker stop` agentul inchide sesiunile (max 3s) si trimite ultimele evenimente (max 5s).
-    # Docker trimite SIGKILL dupa termenul asta; implicitul difera (masurat ~3,7s pe Docker Desktop)
-    # -> il scriem explicit, cu loc de rezerva. In mod normal oprirea dureaza ~1s.
+      - threat-engine   # start the threat-engine first (the shipper retries anyway if it isn't ready)
+    # On `docker stop` the agent closes its sessions (max 3s) and sends its last events (max 5s).
+    # Docker sends SIGKILL after this deadline; the default varies (measured ~3.7s on Docker Desktop)
+    # -> set explicitly, with room to spare. A normal shutdown takes ~1s.
     stop_grace_period: 15s
-    # Daca procesul crapa sau serverul da reboot, Docker il porneste la loc.
-    # Nu-l porneste doar daca l-ai oprit tu (docker stop / docker compose down).
+    # If the process crashes or the server reboots, Docker starts it again.
+    # It stays stopped only if you stopped it yourself (docker stop / docker compose down).
     restart: unless-stopped
-    # Tot sistemul de fisiere al containerului e doar-citire. Se poate scrie DOAR pe volume
-    # (aici /data, cu cheia SSH). Cine ar prelua procesul n-are unde sa-si lase fisiere.
+    # The container's whole filesystem is read-only. Only the volumes can be written to
+    # (here /data, with the SSH key). Whoever took over the process would have nowhere to drop files.
     read_only: true
-    # Fara nicio "bucata de root" (capabilities: porturi < 1024, pachete raw, chown, kill...).
-    # Nu ne trebuie niciuna: ascultam pe porturi > 1024, maparea pe 21/22/23/80 o face Docker.
+    # No "piece of root" at all (capabilities: ports < 1024, raw packets, chown, kill...).
+    # We need none: we listen on ports > 1024, and Docker maps them to 21/22/23/80.
     cap_drop: [ALL]
-    # Niciun proces din container nu poate castiga drepturi in plus (ex. prin binare setuid
-    # ca su/passwd, care altfel pornesc ca root). La agent nu exista asa ceva, dar e regula pe toate.
+    # No process in the container can gain privileges (e.g. through setuid binaries such as
+    # su/passwd, which otherwise start as root). The agent has none, but the rule is on every container.
     security_opt:
       - no-new-privileges:true
-    # Limite de resurse, ca un atac sau un bug sa nu poata manca tot serverul.
-    # Masurat local: 800 de conexiuni tinute deodata = ~31MB si 14 thread-uri;
-    # 200 de logari SSH/s = ~0,33 dintr-un core. Restul e loc de rezerva (si pentru tarpit).
+    # Resource limits, so an attack or a bug cannot eat the whole server.
+    # Measured locally: 800 connections held at once = ~31MB and 14 threads; 200 tarpit connections
+    # = ~8.4MB; 200 SSH logins/s = ~0.33 of a core. The rest is room to spare.
     mem_limit: 256m
-    memswap_limit: 256m   # = mem_limit -> fara swap (altfel serverul doar se ingreuneaza in loc sa opreasca procesul)
-    cpus: 1.0             # maxim un core
-    pids_limit: 128       # procese + thread-uri de OS (goroutinele NU se numara, doar thread-urile)
-    # Ce scrie pe stdout/stderr pastreaza Docker intr-un fisier pe host. Fara limita,
-    # pe un VPS cu atacuri reale umple discul. Aici: max 5 fisiere x 20MB, cele vechi se sterg.
-    # Mai mult decat la celelalte: stdout-ul agentului e copia de rezerva a evenimentelor (JSONL).
+    memswap_limit: 256m   # = mem_limit -> no swap (otherwise the server just slows down instead of stopping the process)
+    cpus: 1.0             # at most one core
+    pids_limit: 128       # OS processes + threads (goroutines do NOT count, only threads)
+    # Docker keeps what goes to stdout/stderr in a file on the host. Without a limit, a VPS with
+    # real attacks fills its disk. Here: at most 5 files x 20MB, the oldest are deleted.
+    # More than for the others: the agent's stdout is the backup copy of the events (JSONL).
     logging:
       driver: json-file
       options:
@@ -96,30 +96,30 @@ services:
   threat-engine:
     build: ./threat-engine
     container_name: threat-engine
-    # Fara porturi publicate: la el ajung doar agentul (trimite evenimente)
-    # si dashboard-ul (cere alertele), prin reteaua backend.
+    # No published ports: only the agent (sends events) and the dashboard (asks for
+    # the alerts) reach it, through the backend network.
     environment:
       AGENT_TOKEN: ${AGENT_TOKEN:-}
       INCLUDE_INTERNAL: ${INCLUDE_INTERNAL:-true}
     volumes:
-      # honeypot.db (baza SQLite) + received_events.jsonl (jurnalul) -> raman si dupa rebuild
+      # honeypot.db (the SQLite database) + received_events.jsonl (the journal) -> kept after a rebuild
       - engine-data:/data
     networks:
-      - backend    # DOAR backend: fara internet, atacatorii nu ajung la el direct
+      - backend    # ONLY backend: no internet, attackers never reach it directly
     restart: unless-stopped
-    # doar-citire; scrie doar pe volumul /data (evenimente, alerte, rezultatele main.py)
+    # read-only; it writes only to the /data volume (events, alerts, main.py's results)
     read_only: true
-    cap_drop: [ALL]   # fara capabilities (portul 8000 e > 1024)
-    # imaginea Debian are 11 binare setuid/setgid (su, passwd, mount...) -> raman fara efect
+    cap_drop: [ALL]   # no capabilities (port 8000 is > 1024)
+    # the Debian image has 11 setuid/setgid binaries (su, passwd, mount...) -> they have no effect
     security_opt:
       - no-new-privileges:true
-    # receiver.py foloseste ~35MB, dar limita se aplica si la `docker compose run ... main.py`,
-    # care tine toate evenimentele in RAM (~6x marimea lui received_events.jsonl) -> 512m.
+    # receiver.py uses ~35MB, but the limit also applies to `docker compose run ... main.py`,
+    # which keeps every event in RAM (~6x the size of received_events.jsonl) -> 512m.
     mem_limit: 512m
     memswap_limit: 512m
     cpus: 1.0
-    pids_limit: 64        # Flask porneste un thread per cerere; sunt putine cereri deodata
-    # max 3 x 10MB de log-uri (evenimentele si alertele sunt oricum pe volum, in /data)
+    pids_limit: 64        # waitress serves the requests with 4 threads
+    # at most 3 x 10MB of logs (the events and alerts are on the volume anyway, in /data)
     logging:
       driver: json-file
       options:
@@ -130,69 +130,69 @@ services:
     build: ./dashboard
     container_name: dashboard
     ports:
-      # DOAR pe 127.0.0.1, si pe VPS: acolo il vezi printr-un tunel SSH.
-      # Nu pune niciodata 0.0.0.0 aici: dashboard-ul n-are parola.
+      # ONLY on 127.0.0.1, on a VPS too: there you open it through an SSH tunnel.
+      # Never put 0.0.0.0 here: the dashboard has no password.
       - "127.0.0.1:${DASHBOARD_PORT:-8050}:8050"
     environment:
-      # de unde ia alertele: threat-engine, gasit dupa numele serviciului
+      # where it gets the alerts from: the threat-engine, found by service name
       THREAT_ENGINE_URL: http://threat-engine:8000
     dns:
-      - 127.0.0.1   # fara nume de pe internet, ca la agent (threat-engine se rezolva in continuare)
+      - 127.0.0.1   # no internet names, like the agent (threat-engine still resolves)
     networks:
-      - backend    # ca sa ajunga la threat-engine
-      - frontend   # ca Docker sa-i poata publica portul (dintr-o retea internal: true nu poate)
+      - backend    # to reach the threat-engine
+      - frontend   # so Docker can publish its port (it can't from an internal: true network)
     depends_on:
       - threat-engine
     restart: unless-stopped
-    # doar-citire; dashboard-ul nu scrie nimic pe disc
+    # read-only; the dashboard writes nothing to disk
     read_only: true
-    cap_drop: [ALL]   # fara capabilities (portul 8050 e > 1024)
-    # imaginea Debian are 11 binare setuid/setgid (su, passwd, mount...) -> raman fara efect
+    cap_drop: [ALL]   # no capabilities (port 8050 is > 1024)
+    # the Debian image has 11 setuid/setgid binaries (su, passwd, mount...) -> they have no effect
     security_opt:
       - no-new-privileges:true
-    # masurat: ~29MB; doar cere alertele si serveste pagina
+    # measured: ~29MB; it only asks for the alerts and serves the page
     mem_limit: 128m
     memswap_limit: 128m
     cpus: 0.5
     pids_limit: 64
-    # max 3 x 10MB de log-uri (aici sunt doar cererile HTTP ale dashboard-ului)
+    # at most 3 x 10MB of logs (here only the dashboard's HTTP requests)
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
 
-  # Generator de incarcare, DOAR pentru teste. Are profil -> NU porneste la `docker compose up`
-  # normal (nici pe VPS), doar cand il ceri pe nume:
+  # Load generator, ONLY for tests. It has a profile -> it does NOT start with a normal
+  # `docker compose up` (not on a VPS either), only when you name it:
   #   docker compose up --build --scale loadgen=20 loadgen
-  # 20 de copii, fiecare cu IP-ul ei (agentul accepta max 10 conexiuni per IP) -> 200 per serviciu.
-  # Evenimentele lui ajung la threat-engine ca orice atac (IP-uri 172.x).
+  # 20 copies, each with its own IP (the agent accepts at most 10 connections per IP) -> 200 per service.
+  # Its events reach the threat-engine like any attack (172.x IPs).
   loadgen:
     profiles: [loadtest]
     build:
       context: ./honeypot-agent
       dockerfile: cmd/loadgen/Dockerfile
-    # hold = tine sesiuni deschise; fill = la fel, dar umple "discul" si variabilele fiecarui shell (RAM maxim);
-    # brute = logari SSH gresite in bucla;
-    # http = atacuri web variate in bucla (logari, scannere, exploit-uri);
-    # tarpit = 10 conexiuni pe fiecare port de tarpit, tinute deschise (tarpit-ul primeste 3 per IP, 100 per port)
-    # (vezi README "Load testing")
+    # hold = keeps sessions open; fill = the same, but fills every shell's "disk" and variables (the most RAM);
+    # brute = wrong SSH logins in a loop;
+    # http = varied web attacks in a loop (logins, scanners, exploits);
+    # tarpit = 10 connections to each tarpit port, kept open (the tarpit takes 3 per IP, 100 per port)
+    # (see README "Load testing")
     command: ["-mode", "${LOADGEN_MODE:-hold}", "-seconds", "${LOADGEN_SECONDS:-25}"]
     networks:
-      - honeynet   # langa agent, ca sa-l atace direct cu IP-uri diferite
+      - honeynet   # next to the agent, to attack it directly from different IPs
 
 networks:
-  honeynet:   # in fata: doar agentul, cu porturile pentru atacatori
+  honeynet:   # in front: only the agent, with the ports for attackers
     driver_opts:
-      # Nume fix pentru switch-ul virtual de pe host (altfel Docker da unul aleator, br-3f551af689e8).
-      # Pe el se leaga regulile din deploy/egress-firewall.sh: din containerele de aici nu pleaca
-      # nicio conexiune NOUA spre internet sau spre host (raspunsurile catre atacatori trec).
+      # A fixed name for the virtual switch on the host (otherwise Docker picks a random one, br-3f551af689e8).
+      # The rules in deploy/egress-firewall.sh are tied to it: no NEW connection leaves the containers
+      # here for the internet or the host (the replies to attackers still go out).
       com.docker.network.bridge.name: br-honeynet
-  backend:    # in spate: agent -> threat-engine <- dashboard
-    internal: true   # fara iesire la internet
-  frontend:   # doar dashboard-ul, ca sa-l poti deschide din browser (127.0.0.1:8050)
+  backend:    # behind: agent -> threat-engine <- dashboard
+    internal: true   # no way out to the internet
+  frontend:   # only the dashboard, so you can open it in a browser (127.0.0.1:8050)
     driver_opts:
-      com.docker.network.bridge.name: br-frontend   # la fel, pentru dashboard
+      com.docker.network.bridge.name: br-frontend   # the same, for the dashboard
 
 volumes:
   agent-data:
