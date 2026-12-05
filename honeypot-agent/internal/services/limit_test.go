@@ -116,6 +116,23 @@ func TestTotalLimit(t *testing.T) {
 	}
 }
 
+// limitConnectionsTo uses the limits it is given, not the real services' ones (the tarpit has its own).
+func TestCustomLimits(t *testing.T) {
+	l := limitConnectionsTo(nil, "TEST", 3, 2).(*limitListener)
+	if !l.acquire("1.1.1.1") || !l.acquire("1.1.1.1") {
+		t.Fatal("2 connections from one IP should fit a per-IP limit of 2")
+	}
+	if l.acquire("1.1.1.1") {
+		t.Fatal("a 3rd connection from one IP went past the per-IP limit of 2")
+	}
+	if !l.acquire("2.2.2.2") {
+		t.Fatal("a 3rd connection from another IP should fit a total limit of 3")
+	}
+	if l.acquire("3.3.3.3") {
+		t.Fatal("a 4th connection went past the total limit of 3")
+	}
+}
+
 // Calling Close twice (happens on SSH) releases the slot only once.
 func TestDoubleCloseReleasesOnce(t *testing.T) {
 	l := limitConnections(nil, "TEST").(*limitListener)

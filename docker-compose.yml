@@ -21,11 +21,16 @@ services:
     ports:
       # "IP:port_pe_PC:port_in_container"
       # Implicit: doar de pe PC-ul tau (127.0.0.1) si aceleasi porturi ca la `go run .`.
-      # Pe VPS, in .env: BIND_IP=0.0.0.0, FTP_PORT=21, SSH_PORT=22, TELNET_PORT=23, HTTP_PORT=80.
+      # Pe VPS, in .env: BIND_IP=0.0.0.0, FTP_PORT=21, SSH_PORT=22, TELNET_PORT=23, HTTP_PORT=80,
+      # TARPIT_TELNET_PORT=2323.
       - "${BIND_IP:-127.0.0.1}:${FTP_PORT:-2121}:2121"
       - "${BIND_IP:-127.0.0.1}:${SSH_PORT:-2222}:2222"
       - "${BIND_IP:-127.0.0.1}:${TELNET_PORT:-2323}:2323"
       - "${BIND_IP:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
+      # Tarpit-ul (porturi fara serviciu real, unde bat botii): tine conexiunea, un byte la 10s.
+      # In container 7023, pentru ca 2323 e al Telnet-ului; pe PC tot 7023, pe VPS 2323 (al doilea port al lui Mirai).
+      - "${BIND_IP:-127.0.0.1}:${TARPIT_TELNET_PORT:-7023}:7023"
+      - "${BIND_IP:-127.0.0.1}:${TARPIT_TR069_PORT:-7547}:7547"   # TR-069
     environment:
       # implicit: la threat-engine de mai jos (containerele se gasesc dupa numele serviciului)
       SHIPPER_URL: ${SHIPPER_URL:-http://threat-engine:8000/api/events}
@@ -169,7 +174,9 @@ services:
       dockerfile: cmd/loadgen/Dockerfile
     # hold = tine sesiuni deschise; fill = la fel, dar umple "discul" si variabilele fiecarui shell (RAM maxim);
     # brute = logari SSH gresite in bucla;
-    # http = atacuri web variate in bucla (logari, scannere, exploit-uri) (vezi README "Load testing")
+    # http = atacuri web variate in bucla (logari, scannere, exploit-uri);
+    # tarpit = 10 conexiuni pe fiecare port de tarpit, tinute deschise (tarpit-ul primeste 3 per IP, 100 per port)
+    # (vezi README "Load testing")
     command: ["-mode", "${LOADGEN_MODE:-hold}", "-seconds", "${LOADGEN_SECONDS:-25}"]
     networks:
       - honeynet   # langa agent, ca sa-l atace direct cu IP-uri diferite

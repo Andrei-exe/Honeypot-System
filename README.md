@@ -14,7 +14,7 @@ The system has three parts, all running in Docker:
 
 ```mermaid
 flowchart LR
-    A[Attackers and bots] -->|SSH, Telnet, FTP, HTTP| B[honeypot-agent<br/>Go]
+    A[Attackers and bots] -->|SSH, Telnet, FTP, HTTP, tarpit| B[honeypot-agent<br/>Go]
     B -->|POST /api/events| C[threat-engine<br/>Python]
     D[dashboard<br/>Python] -->|GET /api/alerts| C
     E[Browser] -->|127.0.0.1:8050| D
@@ -29,6 +29,7 @@ flowchart LR
   - `wget`, `tftp` and `ftpget` print what BusyBox prints, then fail as if the router's way out were blocked. The URL is logged in `extracted_url`.
   - The filesystem holds decoy secrets (honeytokens): the Wi-Fi password in `/etc/hostapd.conf` and the PPPoE account in `/etc/ppp/chap-secrets`. They exist nowhere else, so a later login with one of them proves the sender had read them, even from another IP.
   - All of this was compared byte for byte with the real programs: over 400 shell lines and SSH sessions with BusyBox 1.30.1, about 280 FTP commands with vsftpd 3.0.3.
+  - A tarpit on two ports where the router has no real service but bots knock anyway: 2323 (the second Telnet port Mirai scans) and 7547 (TR-069, attacked by Mirai variants). Each connection is logged as a `port_scan` with the first kilobyte the client sent (non-printable bytes escaped as `\xNN`, any download URL extracted), then held: one byte every 10 seconds, of the router's Telnet banner (2323) or of an HTTP reply whose headers never end (7547), never a login prompt, for up to 10 minutes. A `session_end` records how long it was held. Mirai's scanner only gives up on a connection after 30 seconds without a byte. The tarpit has its own limits (100 connections, 3 per IP), so it never takes the real services' places, and the real services never stall like this.
   - Every action becomes a JSON event with a random `event_id`, written to stdout and sent in batches of at most 200 to the threat engine. If the threat engine is down, up to 5000 events wait in memory; a batch sent again keeps its IDs, so it is stored only once.
   - Limits keep one attacker from burying the others: 200 connections per service and 10 per IP (at most 10 new ones per second), answers paced 200 to 300 ms apart (about 40 events per second per IP, unnoticeable for anyone waiting for each answer), and at most 1000 commands per session.
   - On shutdown it stops accepting connections, ends the open sessions and delivers its last events, usually within a second.
@@ -69,6 +70,7 @@ Open the dashboard at <http://127.0.0.1:8050> and attack the honeypot from anoth
 ssh root@127.0.0.1 -p 2222      # password: root
 ftp                             # then: open 127.0.0.1 2121
 telnet 127.0.0.1 2323           # or PuTTY, connection type Telnet
+curl -v http://127.0.0.1:7547/  # the tarpit: one byte every 10 seconds (Ctrl+C to stop)
 ```
 
 The fake login page is at <http://127.0.0.1:8080>. Alerts show up within about 5 seconds. By default everything listens only on `127.0.0.1`.
@@ -115,6 +117,7 @@ All settings live in `.env`; see `.env.example` for every option. Apply changes 
 | `BIND_IP` | `127.0.0.1` | Set to `0.0.0.0` to expose the honeypot |
 | `PUBLIC_IP` | empty | The server's public IP address, shown in an SSH session's `SSH_CONNECTION` like Dropbear does; empty leaves `SSH_CONNECTION` and `SSH_CLIENT` out |
 | `FTP_PORT`, `SSH_PORT`, `TELNET_PORT`, `HTTP_PORT` | `2121`, `2222`, `2323`, `8080` | Honeypot ports on the host |
+| `TARPIT_TELNET_PORT`, `TARPIT_TR069_PORT` | `7023`, `7547` | Tarpit ports on the host (on a server: `2323` and `7547`; locally 2323 is already Telnet's) |
 | `DASHBOARD_PORT` | `8050` | Dashboard port, always bound to `127.0.0.1` |
 | `INCLUDE_INTERNAL` | `true` | Also alert on private IPs (needed for local testing) |
 
@@ -162,7 +165,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
 - **The threat engine** has no published ports and no internet access. It sits only on an internal Docker network.
 - **The dashboard** has no authentication, so it is only ever bound to `127.0.0.1`.
 - **Built-in limits:**
-  - connections per service and per IP;
+  - connections per service and per IP, with the tarpit's own smaller limits (100, and 3 per IP) counted apart;
   - timeouts copied from the real servers, which sending a byte now and then cannot stretch: 60 seconds for the whole Telnet login (BusyBox), 300 seconds from connecting to logging in over SSH (Dropbear), 5 seconds for an idle HTTP keep-alive connection and 100 requests per connection (lighttpd), plus 60 seconds for each shell command line;
   - limits on line length and number of commands;
   - size limits copied from the real servers: 8 KB of HTTP request headers (lighttpd), 9000 bytes for an SSH command and 100 bytes for an SSH username or password (Dropbear). No single request can turn into a huge event;
@@ -197,7 +200,8 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    - a long `AGENT_TOKEN`;
    - `BIND_IP=0.0.0.0`;
    - `PUBLIC_IP=` the server's public IP address;
-   - `FTP_PORT=21`, `SSH_PORT=22`, `TELNET_PORT=23`, `HTTP_PORT=80`.
+   - `FTP_PORT=21`, `SSH_PORT=22`, `TELNET_PORT=23`, `HTTP_PORT=80`;
+   - `TARPIT_TELNET_PORT=2323` (`TARPIT_TR069_PORT` stays `7547`).
 4. Run `docker compose up -d --build`.
 5. Block outbound connections from the containers. The rules are applied now and again after every reboot or Docker restart:
 
@@ -242,7 +246,7 @@ Choose what it does with environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `LOADGEN_MODE` | `hold` | `hold` logs in on every service and keeps the sessions open; `fill` does the same, but every SSH and Telnet session also fills its fake disk and variables to their limits (the most memory the agent can need); `brute` runs SSH logins with a wrong password in a loop; `http` sends a mix of web attacks in a loop |
+| `LOADGEN_MODE` | `hold` | `hold` logs in on every service and keeps the sessions open; `fill` does the same, but every SSH and Telnet session also fills its fake disk and variables to their limits (the most memory the agent can need); `brute` runs SSH logins with a wrong password in a loop; `http` sends a mix of web attacks in a loop; `tarpit` opens 10 connections to each tarpit port and keeps them open |
 | `LOADGEN_SECONDS` | `25` | How long to hold the sessions or run the loops |
 
 For example, `LOADGEN_MODE=http docker compose up --scale loadgen=20 loadgen` on Linux or macOS. On Windows, set the variable first: `set LOADGEN_MODE=http` (cmd) or `$env:LOADGEN_MODE="http"` (PowerShell).
@@ -266,6 +270,14 @@ User names, passwords and user agents vary. The payloads are harmless: every add
 - `logins`: the answered requests that carried a password (`login_attempt` events);
 - `unexpected`: answers with a different status than the agent should send. It must be 0; otherwise the first one is printed;
 - `errors`: requests without an answer, with the first error printed. About 4 per second per copy is normal, as `EOF` or `connection reset by peer`. A bot that comes back less than a second after its previous connection opened finds that place still taken, so the agent refuses it. The bot then waits a second before it tries again.
+
+In `tarpit` mode the line looks like `tarpit 25s: 7023 held=3 refused=7 closed=0 failed=0 bytes=9 | 7547 held=3 refused=7 ...`, one part per tarpit port (inside the agent's container, 7023 is the tarpit's 2323). On 7547 each connection first sends a harmless TR-064-style exploit, as Mirai variants do; on 7023 it sends nothing and waits, as Mirai does. The fields:
+
+- `held`: the connection got the tarpit's bytes and was still open at the end. The tarpit holds at most 3 per IP on each port, so one copy should show 3;
+- `refused`: closed at once, without a byte: a tarpit limit (3 per IP, 100 per port). With 35 copies, the held connections add up to 100 per port and 5 are refused for the port limit;
+- `closed`: held for a while, then closed by the agent before the end;
+- `failed`: no connection, or no first byte within 2 seconds;
+- `bytes`: the tarpit's bytes received by the held connections, one right away and then one every 10 seconds each (`bytes=9` for 3 connections over 25 seconds).
 
 Watch the agent with `docker stats` in another terminal. The generated sessions are recorded like real attacks, from `172.x` addresses, so they show up on the dashboard. Do not run the generator on a production sensor.
 
@@ -313,5 +325,4 @@ deploy/           server setup: egress firewall script and its systemd unit
 
 - Multiple sensors: node IDs and ports from the environment.
 - Malware sample collection with SHA-256 hashing.
-- Tarpit.
 - Deployment on a public server.
