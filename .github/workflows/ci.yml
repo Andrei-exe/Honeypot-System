@@ -1,4 +1,4 @@
-# CI: GitHub runs these checks on every push and pull request.
+# CI: GitHub runs these checks on every push and pull request, and once a week on main.
 # A red X next to the commit on GitHub = something below failed; click it to see the log.
 name: CI
 
@@ -7,6 +7,10 @@ on:
     branches-ignore: ["dependabot/**"] # Dependabot's branches already get checked through their pull request
   pull_request:
   workflow_dispatch: # "Run workflow" button in the Actions tab
+  # Every Monday 06:17 UTC, even with no push: a new advisory for x/crypto or the Go standard library
+  # turns govulncheck red. A failed scheduled run is emailed to whoever last changed this cron line.
+  schedule:
+    - cron: "17 6 * * 1"
 
 # the checks only need to read the code
 permissions:
