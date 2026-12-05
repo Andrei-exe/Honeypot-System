@@ -153,3 +153,48 @@ func TestProcMatchesPs(t *testing.T) {
 		}
 	}
 }
+
+// killall like BusyBox 1.30.1's (procps/kill.c): the names the router's processes have (ps), the signals
+// it knows (uClibc's RTMIN 34), its messages and exit codes. Nothing dies.
+func TestKillall(t *testing.T) {
+	tests := []struct {
+		line, stdout, stderr string
+		code                 int
+	}{
+		{"killall -l 137 0 129", "KILL\nEXIT\nHUP\n", "", 0},
+		{"killall", "", "killall: you need to specify whom to kill\n", 1},
+		{"killall nosuchproc", "", "killall: nosuchproc: no process killed\n", 1},
+		{"killall a b", "", "killall: a: no process killed\nkillall: b: no process killed\n", 2},
+		{"killall -q nosuchproc", "", "", 1},
+		{"killall -9 nosuchproc", "", "killall: nosuchproc: no process killed\n", 1},
+		{"killall -KILL nosuchproc", "", "killall: nosuchproc: no process killed\n", 1},
+		{"killall -s KILL nosuchproc", "", "killall: nosuchproc: no process killed\n", 1},
+		{"killall -FOO nosuchproc", "", "killall: bad signal name 'FOO'\n", 1},
+		{"killall -9", "", "killall: you need to specify whom to kill\n", 1},
+		{"killall -l | head -3", " 1) HUP\n 2) INT\n 3) QUIT\n", "", 0},
+		{"killall -l 9 KILL", "KILL\n9\n", "", 0},
+		{"killall -q", "", u("killall"), 1},
+		{"killall -0 sh; echo $?", "0\n", "", 0},
+		{"killall -0 sh", "", "", 0},
+		{"killall -- nosuchproc", "", "killall: nosuchproc: no process killed\n", 1},
+	}
+	for _, tt := range tests {
+		if stdout, stderr, code := inWorkDir(tt.line); stdout != tt.stdout || stderr != tt.stderr || code != tt.code {
+			t.Errorf("%s\n got: %q %q, exit %d\nwant: %q %q, exit %d", tt.line, stdout, stderr, code, tt.stdout, tt.stderr, tt.code)
+		}
+	}
+	for _, tt := range []struct{ line, stdout, stderr string }{
+		{"killall -0 telnetd dropbear lighttpd vsftpd hostapd pppd init syslogd klogd sh busybox; echo $?", "0\n", ""},
+		{"killall -9 killall; echo $?", "0\n", ""}, // itself: found, never signaled
+		{"/usr/bin/killall -q nosuch -- telnetd; echo $?", "2\n", ""},
+		{"killall -l RTMIN+3 RTMAX-2 IO iot sigterm EXIT 99 34 RTMIN+99", "37\n62\n29\n6\n15\n0\n99\n34\n", "killall: unknown signal 'RTMIN+99'\n"},
+	} {
+		if stdout, stderr, _ := inWorkDir(tt.line); stdout != tt.stdout || stderr != tt.stderr {
+			t.Errorf("%s\n got: %q %q\nwant: %q %q", tt.line, stdout, stderr, tt.stdout, tt.stderr)
+		}
+	}
+	listed, _, _ := inWorkDir("killall -l")
+	if want := " 1) HUP\n 2) INT\n"; !strings.HasPrefix(listed, want) || !strings.HasSuffix(listed, "29) POLL\n30) PWR\n31) SYS\n34) RTMIN\n64) RTMAX\n") || strings.Count(listed, "\n") != 33 {
+		t.Errorf("killall -l: %q", listed)
+	}
+}

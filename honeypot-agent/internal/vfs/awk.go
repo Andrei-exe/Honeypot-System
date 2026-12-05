@@ -14,9 +14,6 @@ import (
 // (simplification): those get BusyBox's syntax error. Nothing here can loop: the work is bounded by
 // the lines of input times the size of the program.
 
-const awkUsage = " [OPTIONS] [AWK_PROGRAM] [FILE]...\n\n\t-v VAR=VAL\tSet variable\n\t-F SEP\t\tUse SEP as field separator\n" +
-	"\t-f FILE\t\tRead program from FILE\n\t-e AWK_PROGRAM"
-
 // awkVal is a value: a string, which is also a number when it looks like one (fields, input) or was
 // computed as one.
 type awkVal struct {
@@ -766,12 +763,12 @@ func (s *Shell) awk(args []string, input string) (string, int, bool) {
 		case strings.HasPrefix(a, "-e"):
 			program, hasProgram = value(), true
 		default:
-			out, _, _ := usage("awk", awkUsage)
+			out, _, _ := usage("awk")
 			return "awk: invalid option -- " + a[1:2] + "\n" + out, 1, false
 		}
 	}
 	if !hasProgram {
-		return usage("awk", awkUsage)
+		return usage("awk")
 	}
 	p := &awkParser{src: program}
 	items := p.program()

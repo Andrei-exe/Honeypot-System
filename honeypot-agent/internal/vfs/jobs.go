@@ -1,6 +1,8 @@
 package vfs
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -275,6 +277,59 @@ var signalNames = []struct{ name, shown string }{
 	8: {"FPE", "Floating point exception"}, 9: {"KILL", "Killed"}, 10: {"USR1", "User defined signal 1"},
 	11: {"SEGV", "Segmentation fault"}, 12: {"USR2", "User defined signal 2"}, 13: {"PIPE", "Broken pipe"},
 	14: {"ALRM", "Alarm clock"}, 15: {"TERM", "Terminated"},
+}
+
+// busyboxSignals are the signals BusyBox knows by name (libbb/u_signal_names.c, ARM Linux), by number;
+// with uClibc's real-time ones, RTMIN 34 to RTMAX 64 (musl would say 35).
+var busyboxSignals = []string{"EXIT", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1",
+	"SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG",
+	"XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "POLL", "PWR", "SYS"}
+
+const sigRTMin, sigRTMax = 34, 64
+
+// signalNumber is a signal given by number (0 to 64) or name, any case, with or without SIG, IO, IOT,
+// RTMIN+N, RTMAX-N (get_signum); -1 if none.
+func signalNumber(name string) int {
+	if n, err := strconv.ParseUint(name, 10, 32); err == nil && isNumber(name) && n <= sigRTMax {
+		return int(n)
+	}
+	upper := strings.ToUpper(name)
+	upper = strings.TrimPrefix(upper, "SIG")
+	if i := slices.Index(busyboxSignals, upper); i >= 0 {
+		return i
+	}
+	offset := func(n string) int { // the N of RTMIN+N / RTMAX-N: up to RTMAX-RTMIN
+		v, err := strconv.ParseUint(n, 10, 32)
+		if err != nil || !isNumber(n) || v > sigRTMax-sigRTMin {
+			return -1
+		}
+		return int(v)
+	}
+	switch {
+	case upper == "IO":
+		return 29
+	case upper == "IOT":
+		return 6
+	case upper == "RTMIN":
+		return sigRTMin
+	case upper == "RTMAX":
+		return sigRTMax
+	case strings.HasPrefix(upper, "RTMIN+") && offset(upper[6:]) >= 0:
+		return sigRTMin + offset(upper[6:])
+	case strings.HasPrefix(upper, "RTMAX-") && offset(upper[6:]) >= 0:
+		return sigRTMax - offset(upper[6:])
+	}
+	return -1
+}
+
+// signalList is what kill -l / killall -l print: "%2u) NAME" for each named signal (print_signames).
+func signalList() string {
+	var out strings.Builder
+	for i, name := range busyboxSignals[1:] {
+		fmt.Fprintf(&out, "%2d) %s\n", i+1, name)
+	}
+	fmt.Fprintf(&out, "%2d) RTMIN\n%2d) RTMAX\n", sigRTMin, sigRTMax)
+	return out.String()
 }
 
 // kill [-SIGNAL | -s SIGNAL] TARGET...: %N and the PIDs of jobs end that job (reported at the next prompt

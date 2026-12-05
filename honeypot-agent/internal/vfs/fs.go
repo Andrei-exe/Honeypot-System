@@ -28,6 +28,8 @@ var (
 	errNoAccess = errors.New("Permission denied")   // a read-only /proc/sys setting, a new file in /sys
 	errInvalid  = errors.New("Invalid argument")    // a value a /proc/sys setting doesn't take
 	errIO       = errors.New("Input/output error")  // writing to a /proc file that takes no writes
+	// renaming into another file system: /proc, /sys (rename's EXDEV)
+	errCrossDevice = errors.New("Invalid cross-device link")
 )
 
 // diskCost is what a file or directory takes from sessionQuota: its content in whole 4KB pages (like
@@ -433,6 +435,8 @@ func (s *Shell) statError(name string) string {
 	p := resolve(s.cwd, name)
 	_, isFile := s.readFile(p)
 	switch {
+	case name == "": // no name at all, not the current directory
+		return "No such file or directory"
 	case isFile && strings.HasSuffix(name, "/"): // "/tmp/f/"
 		return "Not a directory"
 	case isFile || s.isDir(p):
@@ -444,6 +448,87 @@ func (s *Shell) statError(name string) string {
 		}
 	}
 	return "No such file or directory"
+}
+
+// rename moves a file or a directory like the kernel's rename(2): "" if it did, else the reason it
+// can't. Only the attacker's own files really move (their date with them); one of the firmware is
+// copied, as it can't be deleted (see rm), and a firmware directory arrives empty (simplifications).
+func (s *Shell) rename(from, to string) string {
+	src, dst := resolve(s.cwd, from), resolve(s.cwd, to)
+	if reason := s.statError(from); reason != "" {
+		return reason
+	}
+	if to == "" {
+		return "No such file or directory"
+	}
+	if parent := path.Dir(dst); !s.isDir(parent) {
+		if reason := s.statError(parent); reason != "" {
+			return reason
+		}
+		return "Not a directory" // a file where its directory should be
+	}
+	srcDir, dstDir := s.isDir(src), s.isDir(dst)
+	_, dstFile := s.readFile(dst)
+	switch {
+	case under(dst, "/proc") || under(dst, "/sys"):
+		return errCrossDevice.Error() // (nothing can be made there: mv's copy fails, see mv)
+	case !srcDir && strings.HasSuffix(to, "/"): // "mv f nodir/"
+		return "Not a directory"
+	case dst == src:
+		return ""
+	case srcDir && under(dst, src): // into itself
+		return "Invalid argument"
+	case srcDir && dstFile:
+		return "Not a directory"
+	case !srcDir && dstDir:
+		return "Is a directory"
+	case srcDir && dstDir && len(s.list(dst)) > 0:
+		return "Directory not empty"
+	}
+	if _, own := s.files[src]; !own && !s.dirs[src] { // the firmware's
+		if srcDir {
+			s.dirs[dst] = true
+			return ""
+		}
+		content, _ := s.readFile(src)
+		if _, err := s.writeFile(to, content, false); err != nil {
+			return err.Error()
+		}
+		s.mtimes[dst] = s.mtime(src)
+		return ""
+	}
+	// the session's entries at src and under it move to dst: each one's path, so its cost, changes
+	var moved []string
+	for p := range s.files {
+		if under(p, src) {
+			moved = append(moved, p)
+		}
+	}
+	for p := range s.dirs {
+		if under(p, src) {
+			moved = append(moved, p)
+		}
+	}
+	if s.quotaUsed()+len(moved)*(len(dst)-len(src)) > sessionQuota {
+		return errNoSpace.Error()
+	}
+	delete(s.files, dst) // (what dst was: a file, or an empty directory, is replaced)
+	delete(s.dirs, dst)
+	for _, p := range moved {
+		q := dst + p[len(src):]
+		if content, ok := s.files[p]; ok {
+			s.files[q] = content
+			delete(s.files, p)
+		} else {
+			s.dirs[q] = true
+			delete(s.dirs, p)
+		}
+		if t, ok := s.mtimes[p]; ok {
+			s.mtimes[q] = t
+			delete(s.mtimes, p)
+		}
+	}
+	return ""
 }
 
 // isDir reports whether p is a built-in or a session-created directory, or a link to one (/proc/self).

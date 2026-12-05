@@ -91,10 +91,6 @@ func (k kernelSetting) set(text string) (string, bool) {
 	return strconv.FormatInt(value, 10) + "\n", true
 }
 
-const sysctlUsage = " -p [-enq] [FILE...] / [-enqaw] [KEY[=VALUE]]...\n\nShow/set kernel parameters\n\n" +
-	"\t-p\tSet values from FILEs (default /etc/sysctl.conf)\n\t-e\tDon't warn about unknown keys\n" +
-	"\t-n\tDon't show key names\n\t-q      Quiet\n\t-a\tShow all values\n\t-w\tSet values"
-
 // sysctlRun is one run of sysctl: its options, output and exit code.
 type sysctlRun struct {
 	s                  *Shell
@@ -108,7 +104,7 @@ type sysctlRun struct {
 func (s *Shell) sysctl(args []string) (string, int, bool) {
 	opts, rest, complaint := getopt("sysctl", args, "neAapwq", nil)
 	if complaint != "" {
-		return usageAfter(complaint, "sysctl", sysctlUsage)
+		return usageAfter(complaint, "sysctl")
 	}
 	r := &sysctlRun{s: s, names: opts['n'] == nil, warn: opts['e'] == nil, quiet: opts['q'] != nil}
 	switch {

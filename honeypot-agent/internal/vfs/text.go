@@ -163,24 +163,12 @@ func regexError(pattern string, extended bool) string {
 	return "Invalid regular expression"
 }
 
-const grepUsage = " [-HhnlLoqvsriwFE] [-m N] [-A/B/C N] PATTERN/-e PATTERN.../-f FILE [FILE]...\n\n" +
-	"Search for PATTERN in FILEs (or stdin)\n\n" +
-	"\t-H\tAdd 'filename:' prefix\n\t-h\tDo not add 'filename:' prefix\n\t-n\tAdd 'line_no:' prefix\n" +
-	"\t-l\tShow only names of files that match\n\t-L\tShow only names of files that don't match\n" +
-	"\t-c\tShow only count of matching lines\n\t-o\tShow only the matching part of line\n" +
-	"\t-q\tQuiet. Return 0 if PATTERN is found, 1 otherwise\n\t-v\tSelect non-matching lines\n" +
-	"\t-s\tSuppress open and read errors\n\t-r\tRecurse\n\t-i\tIgnore case\n\t-w\tMatch whole words only\n" +
-	"\t-x\tMatch whole lines only\n\t-F\tPATTERN is a literal (not regexp)\n\t-E\tPATTERN is an extended regexp\n" +
-	"\t-m N\tMatch up to N times per file\n\t-A N\tPrint N lines of trailing context\n" +
-	"\t-B N\tPrint N lines of leading context\n\t-C N\tSame as '-A N -B N'\n\t-e PTRN\tPattern to match\n" +
-	"\t-f FILE\tRead pattern from file"
-
 // grep [-HhnlLoqvsriwxFE] [-m N] [-e PATTERN]... PATTERN [FILE]... (egrep = grep -E, fgrep = grep -F).
 // Context (-A -B -C) is accepted and not shown.
 func (s *Shell) grep(name string, args []string, input string) (string, int, bool) {
 	opts, rest, bad := options(args, "HhnlLcoqvsirRwxFE", "emABCf")
 	if bad != 0 {
-		out, _, _ := usage(name, grepUsage)
+		out, _, _ := usage(name)
 		return name + ": invalid option -- " + string(bad) + "\n" + out, 2, false
 	}
 	patterns := opts['e']
@@ -193,7 +181,7 @@ func (s *Shell) grep(name string, args []string, input string) (string, int, boo
 	}
 	if opts['e'] == nil && opts['f'] == nil {
 		if len(rest) == 0 {
-			out, _, _ := usage(name, grepUsage)
+			out, _, _ := usage(name)
 			return out, 2, false
 		}
 		patterns, rest = rest[:1], rest[1:]
@@ -335,8 +323,7 @@ func (s *Shell) walk(paths []string) []string {
 func (s *Shell) wc(args []string, input string) (string, int, bool) {
 	opts, files, bad := options(args, "lwcmL", "")
 	if bad != 0 {
-		out, _, _ := usage("wc", " [-cmlwL] [FILE]...\n\nCount lines, words, and bytes for each FILE (or stdin)\n\n"+
-			"\t-c\tCount bytes\n\t-m\tCount characters\n\t-l\tCount newlines\n\t-w\tCount words\n\t-L\tPrint longest line length")
+		out, _, _ := usage("wc")
 		return "wc: invalid option -- " + string(bad) + "\n" + out, 1, false
 	}
 	columns := ""
@@ -426,7 +413,7 @@ func (s *Shell) headTail(name string, args []string, input string) (string, int,
 	}
 	opts, files, bad := options(args, "qvf", "nc")
 	if bad != 0 {
-		out, _, _ := usage(name, " [OPTIONS] [FILE]...")
+		out, _, _ := usage(name)
 		return name + ": invalid option -- " + string(bad) + "\n" + out, 1, false
 	}
 	lines, bytes := 10, -1
@@ -615,9 +602,7 @@ func trSet(set string) []byte {
 func (s *Shell) tr(args []string, input string) (string, int, bool) {
 	opts, sets, bad := options(args, "cdsC", "")
 	if bad != 0 || len(sets) == 0 {
-		out, _, _ := usage("tr", " [-cds] STRING1 [STRING2]\n\nTranslate, squeeze, or delete characters from stdin, writing to stdout\n\n"+
-			"\t-c\tTake complement of STRING1\n\t-d\tDelete input characters coded STRING1\n"+
-			"\t-s\tSqueeze multiple output characters of STRING2 into one character")
+		out, _, _ := usage("tr")
 		return out, 1, false
 	}
 	set1 := trSet(sets[0])
@@ -775,8 +760,7 @@ func (s *Shell) uniq(args []string, input string) (string, int, bool) {
 func seq(args []string) (string, int, bool) {
 	opts, nums, _ := options(args, "w", "s")
 	if len(nums) == 0 || len(nums) > 3 {
-		return usage("seq", " [-w] [-s SEP] [FIRST [INC]] LAST\n\nPrint numbers from FIRST to LAST, in steps of INC.\n"+
-			"FIRST, INC default to 1.\n\n\t-w\tPad to last with leading zeros\n\t-s SEP\tString separator")
+		return usage("seq")
 	}
 	v := []int64{1, 1, 0}
 	pos := map[int][]int{1: {2}, 2: {0, 2}, 3: {0, 1, 2}}[len(nums)]

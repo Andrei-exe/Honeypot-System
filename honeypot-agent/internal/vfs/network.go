@@ -12,20 +12,6 @@ import (
 // resolve except those in /etc/hosts (resolv.conf points at 192.168.1.1, the router itself, which runs
 // no DNS server). The services log the URL (extracted_url) before the line runs.
 
-const wgetUsage = " [-c|--continue] [--spider] [-q|--quiet] [-O|--output-document FILE]\n" +
-	"\t[--header 'header: value'] [-Y|--proxy on/off] [-P DIR]\n" +
-	"\t[-S|--server-response] [-U|--user-agent AGENT] [-T SEC] URL...\n\n" +
-	"Retrieve files via HTTP or FTP\n\n" +
-	"\t--spider\tOnly check URL existence: $? is 0 if exists\n" +
-	"\t-c\t\tContinue retrieval of aborted transfer\n" +
-	"\t-q\t\tQuiet\n" +
-	"\t-P DIR\t\tSave to DIR (default .)\n" +
-	"\t-S    \t\tShow server response\n" +
-	"\t-T SEC\t\tNetwork read timeout is SEC seconds\n" +
-	"\t-O FILE\t\tSave to FILE ('-' for stdout)\n" +
-	"\t-U STR\t\tUse STR for User-Agent header\n" +
-	"\t-Y on/off\tUse proxy"
-
 // wgetLong are wget's long options (Buildroot: DESKTOP adds the ignored ones). Like in wget.c, those
 // without a letter get a byte of their own: \xff and \xfe take a value, \xf0 marks the ignored ones.
 var wgetLong = map[string]byte{
@@ -39,7 +25,7 @@ var wgetLong = map[string]byte{
 func (s *Shell) wget(args []string) (string, int, bool) {
 	opts, urls, complaint := getopt("wget", args, "cqSO:P:Y:U:T:t:n::\xff:\xfe:\xfd\xfc\xf0", wgetLong)
 	if complaint != "" {
-		return usageAfter(complaint, "wget", wgetUsage)
+		return usageAfter(complaint, "wget")
 	}
 	for _, t := range opts['T'] { // -T SEC must be a number (xatoi_positive)
 		if _, err := strconv.ParseUint(t, 10, 31); err != nil {
@@ -47,7 +33,7 @@ func (s *Shell) wget(args []string) (string, int, bool) {
 		}
 	}
 	if len(urls) == 0 {
-		return usage("wget", wgetUsage)
+		return usage("wget")
 	}
 
 	// parse_url: "http://" or "ftp://" (no https in this build), or no scheme at all = http
@@ -79,20 +65,16 @@ func (s *Shell) wget(args []string) (string, int, bool) {
 	return out + cantConnect("wget", ip, v6), 1, false
 }
 
-const tftpUsage = " [OPTIONS] HOST [PORT]\n\nTransfer a file from/to tftp server\n\n" +
-	"\t-l FILE\tLocal FILE\n\t-r FILE\tRemote FILE\n\t-g\tGet file\n\t-p\tPut file\n" +
-	"\t-b SIZE\tTransfer blocks of SIZE octets"
-
 // tftp -g|-p [-l LOCAL] [-r REMOTE] [-b SIZE] HOST [PORT]. UDP: the request gets no answer, so after
 // its retries (about 11s on a real one, none here) it gives up with "timeout".
 func (s *Shell) tftp(args []string) (string, int, bool) {
 	opts, rest, complaint := getopt("tftp", args, "gpl:r:b:", nil)
 	if complaint != "" {
-		return usageAfter(complaint, "tftp", tftpUsage)
+		return usageAfter(complaint, "tftp")
 	}
 	get := opts['g'] != nil
 	if get == (opts['p'] != nil) { // exactly one of -g and -p
-		return usage("tftp", tftpUsage)
+		return usage("tftp")
 	}
 	if b := opts['b']; b != nil {
 		if n, err := strconv.ParseUint(b[len(b)-1], 10, 32); err != nil || n < 8 || n > 65564 {
@@ -107,7 +89,7 @@ func (s *Shell) tftp(args []string) (string, int, bool) {
 		remote = local
 	}
 	if (opts['r'] == nil && opts['l'] == nil) || len(rest) == 0 {
-		return usage("tftp", tftpUsage)
+		return usage("tftp")
 	}
 	port := 69
 	if len(rest) > 1 {
@@ -137,18 +119,15 @@ func (s *Shell) tftp(args []string) (string, int, bool) {
 	return "tftp: timeout\n", 1, false
 }
 
-const ftpgetUsage = " [OPTIONS] HOST [LOCAL_FILE] REMOTE_FILE\n\nDownload a file via FTP\n\n" +
-	"\t-c\tContinue previous transfer\n\t-v\tVerbose\n\t-u USER\tUsername\n\t-p PASS\tPassword\n\t-P NUM\tPort"
-
 // ftpget [-cv] [-u USER] [-p PASS] [-P PORT] HOST [LOCAL_FILE] REMOTE_FILE. Not in Buildroot's default
 // config, but this vendor enabled it (like telnetd).
 func (s *Shell) ftpget(args []string) (string, int, bool) {
 	opts, rest, complaint := getopt("ftpget", args, "cvu:p:P:", nil)
 	if complaint != "" {
-		return usageAfter(complaint, "ftpget", ftpgetUsage)
+		return usageAfter(complaint, "ftpget")
 	}
 	if len(rest) < 2 || len(rest) > 3 {
-		return usage("ftpget", ftpgetUsage)
+		return usage("ftpget")
 	}
 	port := 21
 	if n, err := strconv.ParseUint(lastValue(opts['P']), 10, 16); err == nil {

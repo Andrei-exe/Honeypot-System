@@ -143,6 +143,11 @@ var builtins = map[string]bool{
 // dispatch runs one expanded command, writing to o. A regular command's text goes to 1, or to 2 if it
 // failed; the shell's own commands (sh, eval, ., exit...) write both, in order.
 func (s *Shell) dispatch(args []string, input string, o *output) (int, bool) {
+	if applet, ok := s.helpWanted(args); ok { // "APPLET --help": its usage, exit code 0
+		out, _, _ := usage(applet)
+		o.add(2, out)
+		return 0, false
+	}
 	name := s.appletName(args[0])
 	switch name {
 	case ":":
@@ -188,7 +193,7 @@ func (s *Shell) dispatch(args []string, input string, o *output) (int, bool) {
 	case "nohup": // runs the command (simplification: no nohup.out when the output is the terminal)
 		if strings.Contains(args[0], "/") || s.inPath(name) {
 			if len(args) == 1 {
-				out, _, _ := usage("nohup", " PROG ARGS\n\nRun PROG immune to hangups, with output to a non-tty")
+				out, _, _ := usage("nohup")
 				o.add(2, out)
 				return 127, false
 			}
@@ -226,6 +231,23 @@ func (s *Shell) dispatch(args []string, input string, o *output) (int, bool) {
 	}
 	o.add(fd, out)
 	return code, exit
+}
+
+// helpWanted returns the applet whose usage "APPLET --help" asks for, that one argument alone. BusyBox
+// shows it for every applet it runs but test, true and false (appletlib.c), so not for ash's own
+// commands: "echo --help" prints "--help", "/bin/echo --help" the usage. "busybox APPLET --help" too.
+func (s *Shell) helpWanted(args []string) (string, bool) {
+	found := func(name string) bool { // run as a program: by its path, or found in $PATH and not ash's own
+		return strings.Contains(args[0], "/") || !builtins[name] && s.inPath(name)
+	}
+	name := s.appletName(args[0])
+	switch {
+	case len(args) == 3 && args[2] == "--help" && name == "busybox" && found(name):
+		name = args[1] // busybox runs the applet itself
+	case len(args) != 2 || args[1] != "--help" || !found(name):
+		return "", false
+	}
+	return name, appletNames[name] && name != "test" && name != "true" && name != "false"
 }
 
 // sh runs shell code in a child shell: sh -c CODE [NAME [ARGS...]], sh FILE [ARGS...], or what comes

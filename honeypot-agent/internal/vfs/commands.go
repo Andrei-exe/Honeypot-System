@@ -43,8 +43,15 @@ func (s *Shell) applet(name string, args []string, input string) (string, int, b
 	switch name {
 	case "busybox":
 		// "busybox wget ..." = "wget ..." (on routers every command is a busybox applet)
-		if len(args) == 0 {
+		if len(args) == 0 || len(args) == 1 && args[0] == "--help" {
 			return busyboxHelp(), 0, false
+		}
+		if args[0] == "--help" { // "busybox --help APPLET" = "APPLET --help" (busybox_main)
+			if args = []string{args[1], "--help"}; appletNames[args[0]] && args[0] != "test" && args[0] != "true" && args[0] != "false" {
+				out, _, _ := usage(args[0])
+				s.warn(out)
+				return "", 0, false
+			}
 		}
 		if !appletNames[args[0]] {
 			// Mirai sends "/bin/busybox ECCHI" and expects exactly this reply
@@ -83,6 +90,10 @@ func (s *Shell) applet(name string, args []string, input string) (string, int, b
 		return s.mkdir(args)
 	case "chmod":
 		return s.chmod(args)
+	case "mv":
+		return s.mv(args)
+	case "killall":
+		return s.killall(args)
 	case "sync": // cryptominers: "sync; echo 3 > /proc/sys/vm/drop_caches"
 		if len(args) > 0 { // Buildroot's BusyBox has no FEATURE_SYNC_FANCY: no options, no files
 			s.warn("sync: ignoring all arguments\n")
@@ -164,7 +175,7 @@ func (s *Shell) applet(name string, args []string, input string) (string, int, b
 	case "who":
 		return "", 0, false
 
-	case "sh", "ash", "mv", "kill", "killall", "ulimit", "true", "syslogd", "klogd": // (kill: the applet)
+	case "sh", "ash", "kill", "ulimit", "true", "syslogd", "klogd": // (kill: the applet)
 		// commands that print nothing on success on a real system (the daemons go to the background;
 		// "sh" alone would start a new shell, see sh in builtins.go)
 		return "", 0, false
@@ -266,10 +277,6 @@ func busyboxHelp() string {
 	return out.String() + "\n"
 }
 
-const unameUsage = " [-amnrspvio]\n\nPrint system information\n\n\t-a\tPrint all\n\t-m\tThe machine (hardware) type\n" +
-	"\t-n\tHostname\n\t-r\tKernel release\n\t-s\tKernel name (default)\n\t-p\tProcessor type\n" +
-	"\t-v\tKernel version\n\t-i\tThe hardware platform\n\t-o\tOS name"
-
 // unameLong are uname's long options (Buildroot: LONG_OPTS).
 var unameLong = map[string]byte{"all": 'a', "kernel-name": 's', "nodename": 'n', "kernel-release": 'r',
 	"release": 'r', "kernel-version": 'v', "machine": 'm', "processor": 'p', "hardware-platform": 'i',
@@ -280,7 +287,7 @@ var unameLong = map[string]byte{"all": 'a', "kernel-name": 's', "nodename": 'n',
 func (s *Shell) uname(args []string) (string, int, bool) {
 	opts, rest, complaint := getopt("uname", args, "snrvmpioa", unameLong)
 	if complaint != "" || len(rest) > 0 {
-		return usageAfter(complaint, "uname", unameUsage)
+		return usageAfter(complaint, "uname")
 	}
 	unknown := "unknown" // -p and -i: what the kernel doesn't say
 	if opts['a'] != nil {
@@ -310,16 +317,12 @@ func (s *Shell) hostname() string {
 	return strings.TrimSuffix(name, "\n")
 }
 
-const hostnameUsage = " [OPTIONS] [HOSTNAME | -F FILE]\n\nGet or set hostname or DNS domain name\n\n" +
-	"\t-s\tShort\n\t-i\tAddresses for the hostname\n\t-d\tDNS domain name\n\t-f\tFully qualified domain name\n" +
-	"\t-F FILE\tUse FILE's content as hostname"
-
 // hostnameApplet prints or sets the name (networking/hostname.c). -d, -f and -i look the name up in
 // /etc/hosts, where "gateway" is 192.168.1.1.
 func (s *Shell) hostnameApplet(args []string) (string, int, bool) {
 	opts, rest, complaint := getopt("hostname", args, "dfisF:v", nil)
 	if complaint != "" {
-		return usageAfter(complaint, "hostname", hostnameUsage)
+		return usageAfter(complaint, "hostname")
 	}
 	name := s.hostname()
 	short, _, _ := strings.Cut(name, ".")
@@ -478,21 +481,61 @@ func (s *Shell) cat(args []string, input string) (string, int, bool) {
 	return out.String(), code, false
 }
 
+// touch [-c] [-d DATE] [-t DATE] [-r FILE] FILE... like BusyBox's (coreutils/touch.c, Buildroot's
+// FEATURE_TOUCH_SUSV3; -f -m -a are ignored): each file gets the date (now, FILE's with -r, the one -d
+// or -t gives, in date -d's formats), a missing one is made (not with -c); an error doesn't stop the
+// next files (exit code 1 at the end).
 func (s *Shell) touch(args []string) (string, int, bool) {
-	for _, a := range args {
-		p := resolve(s.cwd, a)
-		if _, ok := s.readFile(p); ok || s.isDir(p) {
-			s.mtimes[p] = now().UTC() // already exists: touch only changes its date
-			continue
+	opts, files, complaint := getopt("touch", args, "cr:d:t:fma", map[string]byte{"no-create": 'c', "reference": 'r', "date": 'd'})
+	if complaint != "" {
+		return usageAfter(complaint, "touch")
+	}
+	if len(files) == 0 {
+		return usage("touch")
+	}
+	when := now().UTC()
+	if ref := opts['r']; len(ref) > 0 {
+		name := ref[len(ref)-1]
+		if reason := s.statError(name); reason != "" {
+			return "touch: can't stat '" + name + "': " + reason + "\n", 1, false
 		}
-		if _, err := s.writeFile(a, "", false); err != nil {
-			return "touch: " + a + ": " + err.Error() + "\n", 1, false
+		when = s.mtime(resolve(s.cwd, name))
+	}
+	if dates := append(opts['d'], opts['t']...); len(dates) > 0 { // (both -d's date, a -t after it too)
+		date := dates[len(dates)-1]
+		t, ok := parseDate(date, now().UTC())
+		if !ok {
+			return "touch: invalid date '" + date + "'\n", 1, false
+		}
+		when = t
+	}
+	_, noCreate := opts['c']
+	code := 0
+	for _, name := range files {
+		reason := s.statError(name)
+		if reason == "No such file or directory" && !noCreate {
+			switch {
+			case name == "": // (to writeFile, "" would be the current directory)
+			case strings.HasSuffix(name, "/"): // "newdir/": no file can end in "/"
+				reason = errIsDir.Error()
+			default:
+				if _, err := s.writeFile(name, "", false); err != nil {
+					reason = err.Error()
+				} else {
+					reason = ""
+				}
+			}
+		}
+		switch {
+		case reason == "":
+			s.mtimes[resolve(s.cwd, name)] = when
+		case reason != "No such file or directory" || !noCreate:
+			s.warn("touch: " + name + ": " + reason + "\n")
+			code = 1
 		}
 	}
-	return "", 0, false
+	return "", code, false
 }
-
-const mkdirUsage = " [OPTIONS] DIRECTORY...\n\nCreate DIRECTORY\n\n\t-m MODE\tMode\n\t-p\tNo error if exists; make parent directories as needed"
 
 // symbolicMode is what bb_parse_mode takes besides an octal number: clauses like u+x, go=rx, a-w,o+t,
 // each one whose letters ugoa are followed by actions (+-= then rwxXst, or one of ugo to copy); empty
@@ -515,7 +558,7 @@ func validMode(m string) bool {
 func (s *Shell) mkdir(args []string) (string, int, bool) {
 	opts, dirs, complaint := getopt("mkdir", args, "m:pv", map[string]byte{"mode": 'm', "parents": 'p', "verbose": 'v'})
 	if complaint != "" {
-		return usageAfter(complaint, "mkdir", mkdirUsage)
+		return usageAfter(complaint, "mkdir")
 	}
 	for _, m := range opts['m'] {
 		if !validMode(m) {
@@ -523,7 +566,7 @@ func (s *Shell) mkdir(args []string) (string, int, bool) {
 		}
 	}
 	if len(dirs) == 0 {
-		return usage("mkdir", mkdirUsage)
+		return usage("mkdir")
 	}
 	_, parents := opts['p']
 	_, verbose := opts['v']
@@ -602,9 +645,6 @@ func (s *Shell) makeDir(name string) string {
 	return ""
 }
 
-const chmodUsage = " [-Rcvf] MODE[,MODE]... FILE...\n\nEach MODE is one or more of the letters ugoa, one of the\n" +
-	"symbols +-= and one or more of the letters rwxst\n\n\t-R\tRecurse\n\t-c\tList changed files\n\t-v\tList all files\n\t-f\tHide errors"
-
 // chmod [-Rcvf] MODE FILE... like BusyBox's (coreutils/chmod.c): each file must exist (a link is
 // followed; -f doesn't hide that), the mode is checked at the first one that does and a bad one ends
 // chmod there; the other errors don't stop the next files (exit code 1 at the end). The mode isn't
@@ -625,10 +665,10 @@ func (s *Shell) chmod(args []string) (string, int, bool) {
 	}
 	_, rest, complaint := getopt("chmod", args, "Rvcf", nil)
 	if complaint != "" {
-		return usageAfter(complaint, "chmod", chmodUsage)
+		return usageAfter(complaint, "chmod")
 	}
 	if len(rest) < 2 {
-		return usage("chmod", chmodUsage)
+		return usage("chmod")
 	}
 	mode := rest[0]
 	if hidden >= 0 { // (the first word left is the hidden one: only options came before it)
@@ -688,4 +728,88 @@ func (s *Shell) cp(args []string) (string, int, bool) {
 		return writeError("cp", failed), 1, false
 	}
 	return "", 0, false
+}
+
+// mv [-finv] SOURCE... DEST like BusyBox's (coreutils/mv.c): into DEST if it is a directory (always,
+// with more than one SOURCE); each one's error, rename's, doesn't stop the others. Of -f, -i and -n the
+// last one counts; -i asks on stderr and reads the answer from the input.
+func (s *Shell) mv(args []string) (string, int, bool) {
+	opts, rest, complaint := getopt("mv", args, "finv", map[string]byte{"interactive": 'i', "force": 'f', "no-clobber": 'n', "verbose": 'v'})
+	if complaint != "" {
+		return usageAfter(complaint, "mv")
+	}
+	if len(rest) < 2 {
+		return usage("mv")
+	}
+	overwrite := byte('f')
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if c, ok := map[string]byte{"--force": 'f', "--interactive": 'i', "--no-clobber": 'n'}[a]; ok {
+			overwrite = c
+		} else if len(a) > 1 && a[0] == '-' && a[1] != '-' {
+			for i := 1; i < len(a); i++ {
+				if strings.IndexByte("fin", a[i]) >= 0 {
+					overwrite = a[i]
+				}
+			}
+		}
+	}
+	_, verbose := opts['v']
+	last := rest[len(rest)-1]
+	into := len(rest) > 2
+	if !into {
+		if reason := s.statError(last); reason != "" && reason != errNoDir.Error() {
+			return "mv: can't stat '" + last + "': " + reason + "\n", 1, false
+		}
+		into = last != "" && s.isDir(resolve(s.cwd, last))
+	}
+	var out strings.Builder
+	code := 0
+	for _, src := range rest[:len(rest)-1] {
+		dest := last
+		if into { // last/NAME (concat_path_file, bb_get_last_path_component_strip)
+			name := path.Base(src)
+			if strings.Trim(src, "/") == "" {
+				name = ""
+			}
+			dest = strings.TrimSuffix(last, "/") + "/" + name
+		}
+		reason := s.statError(dest)
+		switch {
+		case reason != "" && reason != errNoDir.Error():
+			s.warn("mv: can't stat '" + dest + "': " + reason + "\n")
+			code = 1
+		case reason == "" && overwrite == 'n':
+		case reason == "" && overwrite == 'i' && !s.confirm("mv: overwrite '"+dest+"'? "):
+		default:
+			switch reason := s.rename(src, dest); reason {
+			case "":
+			case errCrossDevice.Error(): // rename can't, so mv copies: nothing can be made there
+				reason = errNoDir.Error()
+				if under(resolve(s.cwd, dest), "/sys") {
+					reason = errNoAccess.Error()
+				}
+				s.warn("mv: can't create '" + dest + "': " + reason + "\n")
+				code = 1
+			default:
+				s.warn("mv: can't rename '" + src + "': " + reason + "\n")
+				code = 1
+			}
+		}
+		if verbose {
+			out.WriteString("'" + src + "' -> '" + dest + "'\n")
+		}
+	}
+	return out.String(), code, false
+}
+
+// confirm asks a question on stderr and reads the answer, a line of the input: yes if it starts with
+// y or Y (bb_ask_y_confirmation). No input: no.
+func (s *Shell) confirm(question string) bool {
+	s.warn(question)
+	answer, rest, _ := strings.Cut(s.stdin, "\n")
+	s.stdin = rest
+	return answer != "" && (answer[0] == 'y' || answer[0] == 'Y')
 }

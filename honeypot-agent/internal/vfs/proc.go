@@ -298,6 +298,89 @@ var procLimits = func() string {
 	return out
 }()
 
+// killall [-l] [-q] [-SIG | -s SIG] NAME... like BusyBox's (procps/kill.c): a name no process has
+// is an error (the exit code is how many), the others are signaled, which changes nothing here
+// (simplification: the router's processes don't die). killall itself is never signaled.
+func (s *Shell) killall(args []string) (string, int, bool) {
+	switch {
+	case len(args) == 0:
+		return "killall: you need to specify whom to kill\n", 1, false
+	case args[0] == "-l": // the signals, or each one given by number (its name) or name (its number)
+		if len(args) == 1 {
+			return signalList(), 0, false
+		}
+		var out strings.Builder
+		for _, a := range args[1:] {
+			text := ""
+			if a != "" && a[0] >= '0' && a[0] <= '9' { // a number: the name of its low 7 bits ($? "killed by")
+				if v, err := strconv.ParseUint(a, 10, 32); err == nil {
+					text = strconv.Itoa(int(v & 0x7f))
+					if v&0x7f < uint64(len(busyboxSignals)) {
+						text = busyboxSignals[v&0x7f]
+					}
+				}
+			} else if n := signalNumber(a); n >= 0 {
+				text = strconv.Itoa(n)
+			}
+			if text == "" {
+				s.warn("killall: unknown signal '" + a + "'\n")
+				return out.String(), 1, false
+			}
+			out.WriteString(text + "\n")
+		}
+		return out.String(), 0, false
+	}
+	quiet := args[0] == "-q"
+	if quiet {
+		if args = args[1:]; len(args) == 0 {
+			return usage("killall")
+		}
+	}
+	names := args
+	if strings.HasPrefix(args[0], "-") { // -SIG, -s SIG, or "--" before the names
+		sig := args[0][1:]
+		names = args[1:]
+		if sig == "s" && len(args) > 1 {
+			sig, names = args[1], args[2:]
+		}
+		if sig != "-" && signalNumber(sig) < 0 {
+			return "killall: bad signal name '" + sig + "'\n", 1, false
+		}
+	}
+	if len(names) == 0 {
+		return "killall: you need to specify whom to kill\n", 1, false
+	}
+	errors := 0
+	for _, name := range names {
+		if !s.processNamed(name) {
+			errors++
+			if !quiet {
+				s.warn("killall: " + name + ": no process killed\n")
+			}
+		}
+	}
+	return "", errors, false
+}
+
+// processNamed: a process has this name (find_pid_by_name): its comm, the base name of its argv[0] or
+// of its program. The command running now (530) is killall itself: found, never signaled.
+func (s *Shell) processNamed(name string) bool {
+	for _, pr := range processes {
+		argv := pr.argv
+		if pr.pid == 530 && len(s.argv) > 0 {
+			argv = s.argv
+		}
+		comm := path.Base(argv[0])
+		if pr.pid == 517 {
+			comm = "sh" // ("-sh" ran /bin/sh)
+		}
+		if comm == name || path.Base(argv[0]) == name || path.Base(pr.exe) == name {
+			return true
+		}
+	}
+	return false
+}
+
 // writePID is a write to a file in /proc/PID: the writable ones take it (simplification: nothing
 // changes, "echo -1000 > /proc/self/oom_score_adj" reads back 0), mem says EIO, the others have no
 // write at all (EINVAL).

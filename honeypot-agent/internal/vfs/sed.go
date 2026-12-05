@@ -10,13 +10,6 @@ import (
 // p, d, q, =, addresses (N, $, /RE/, ranges A,B, ! to negate), -n, -e, -f, -i (in place), -E / -r.
 // Other commands (a, i, c, y, { }...) get BusyBox's "unsupported command" (simplification).
 
-const sedUsage = " [-i[SFX]] [-nrE] [-f FILE]... [-e CMD]... [FILE]...\nor: sed [-i[SFX]] [-nrE] CMD [FILE]...\n\n" +
-	"\t-e CMD\tAdd CMD to sed commands to be executed\n\t-f FILE\tAdd FILE contents to sed commands to be executed\n" +
-	"\t-i[SFX]\tEdit files in-place (otherwise sends to stdout)\n\t\tOptionally back files up, appending SFX\n" +
-	"\t-n\tSuppress automatic printing of pattern space\n\t-r,-E\tUse extended regex syntax\n\n" +
-	"If no -e or -f, the first non-option argument is the sed command string.\n" +
-	"Remaining arguments are input files (stdin if none)."
-
 type sedAddr struct {
 	kind byte // 0 = none, 'n' = line number, '$' = the last line, '/' = lines matching re
 	n    int
@@ -59,7 +52,7 @@ func (s *Shell) sed(args []string, input string) (string, int, bool) {
 		scripts, files = files[:1], files[1:]
 	}
 	if bad != 0 || len(scripts) == 0 {
-		return usage("sed", sedUsage)
+		return usage("sed")
 	}
 	extended := opts['r'] != nil || opts['E'] != nil
 	cmds, err := parseSed(strings.Join(scripts, "\n"), extended)

@@ -348,7 +348,7 @@ func (s *Shell) which(args []string) (string, int, bool) {
 		}
 	}
 	if len(names) == 0 {
-		return usage("which", " [COMMAND]...\n\nLocate a COMMAND")
+		return usage("which")
 	}
 	var out strings.Builder
 	code := 0
@@ -473,8 +473,7 @@ func (s *Shell) env(args []string, input string, o *output) (int, bool) {
 			delete(vars, args[1])
 			args = args[1:]
 		case strings.HasPrefix(a, "-") && a != "--":
-			out, _, _ := usage("env", " [-iu] [-] [name=value]... [PROG ARGS]\n\nPrint the current environment or run PROG after setting up\n"+
-				"the specified environment\n\n\t-, -i\tStart with an empty environment\n\t-u\tRemove variable from the environment")
+			out, _, _ := usage("env")
 			o.add(2, "env: invalid option -- "+strings.TrimPrefix(a, "-")[:1]+"\n"+out)
 			return 1, false
 		case strings.Contains(a, "=") && !strings.HasPrefix(a, "="):
@@ -624,8 +623,7 @@ const helpText = "Built-in commands:\n------------------\n" +
 // sleep N[smhd]...: checked like BusyBox, but it returns at once (the session must not hang).
 func sleep(args []string) (string, int, bool) {
 	if len(args) == 0 {
-		return usage("sleep", " [N]...\n\nPause for a time equal to the total of the args given, where each arg can\n"+
-			"have an optional suffix of (s)econds, (m)inutes, (h)ours, or (d)ays")
+		return usage("sleep")
 	}
 	for _, a := range args {
 		if _, err := strconv.ParseFloat(strings.TrimRight(a, "smhd"), 64); err != nil || a == "" {

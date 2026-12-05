@@ -29,17 +29,6 @@ var dynamicFiles = map[string]func() string{
 	hostKeyFile:     dropbearHostKey,
 }
 
-// usage is BusyBox's answer to wrong arguments (bb_show_usage in libbb/appletlib.c), exit code 1.
-func usage(applet, text string) (string, int, bool) {
-	return busyboxBanner + " multi-call binary.\n\nUsage: " + applet + text + "\n", 1, false
-}
-
-// usageAfter is usage after getopt's complaint about a wrong option (see getopt in text.go).
-func usageAfter(complaint, applet, text string) (string, int, bool) {
-	out, code, exit := usage(applet, text)
-	return complaint + out, code, exit
-}
-
 // free [-b/k/m/g]: like the kernel's sysinfo + /proc/meminfo, the way BusyBox 1.30 adds them up
 // (buff/cache = Buffers + Cached, used = total - free - buff/cache). Only the first argument counts.
 func free(args []string) (string, int, bool) {
@@ -58,7 +47,7 @@ func free(args []string) (string, int, bool) {
 		case 'g':
 			shift = 30
 		default: // e.g. -h, which BusyBox's free doesn't have
-			return usage("free", " [-b/k/m/g]\n\nDisplay the amount of free and used system memory")
+			return usage("free")
 		}
 	}
 	scale := func(kb int) uint64 { return (uint64(kb) * 1024) >> shift }
@@ -296,9 +285,6 @@ func (s *Shell) userExists(name string) bool {
 // Nothing ever runs the jobs (nothing runs here at all), but the file stays for the session, so
 // "crontab -l" shows the bot what it installed.
 func (s *Shell) crontab(args []string, input string) (string, int, bool) {
-	const help = " [-c DIR] [-u USER] [-ler]|[FILE]\n\n" +
-		"\t-c\tCrontab directory\n\t-u\tUser\n\t-l\tList crontab\n\t-e\tEdit crontab\n" +
-		"\t-r\tDelete crontab\n\tFILE\tReplace crontab by FILE ('-': stdin)"
 	user, dir := "root", crontabDir
 	modes := "" // the -l, -e, -r given (-d is -r)
 	var files []string
@@ -314,7 +300,7 @@ func (s *Shell) crontab(args []string, input string) (string, int, bool) {
 				value := a[j+1:]
 				if value == "" {
 					if i+1 == len(args) {
-						return usage("crontab", help)
+						return usage("crontab")
 					}
 					i++
 					value = args[i]
@@ -333,19 +319,19 @@ func (s *Shell) crontab(args []string, input string) (string, int, bool) {
 					modes += string(c)
 				}
 			default:
-				return usage("crontab", help)
+				return usage("crontab")
 			}
 		}
 	}
 	// the checks in BusyBox's order
 	if len(files) > 1 {
-		return usage("crontab", help)
+		return usage("crontab")
 	}
 	if !s.userExists(user) {
 		return "crontab: unknown user " + user + "\n", 1, false
 	}
 	if len(modes) > 1 || (modes == "" && len(files) == 0) {
-		return usage("crontab", help)
+		return usage("crontab")
 	}
 	content := input // "crontab -": the new crontab is what came through |
 	if modes == "" && files[0] != "-" {
