@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	maxConnsPerService = 200              // max open connections per service
+	maxConnsPerService = 200              // max open connections per service (the 4 real ones)
 	maxConnsPerIP      = 10               // ...of which at most this many from one IP
 	minSlotTime        = time.Second      // a connection's slot stays taken at least this long (see Close)
 	maxAcceptDelay     = time.Second      // max pause after repeated Accept errors
@@ -22,6 +22,8 @@ const (
 type limitListener struct {
 	net.Listener // embedded: Close() and Addr() come from the real listener
 	name         string
+	maxTotal     int // max open connections in total
+	maxPerIP     int // ...of which at most this many from one IP
 
 	mu    sync.Mutex     // guards total and perIP (changed from many goroutines)
 	total int            // open connections right now
@@ -30,9 +32,15 @@ type limitListener struct {
 	lastLog time.Time // only used by the Accept goroutine -> no mutex needed
 }
 
-// limitConnections wraps l with the limits. The result is used exactly like l.
+// limitConnections wraps l with the limits of the real services. The result is used exactly like l.
 func limitConnections(l net.Listener, name string) net.Listener {
-	return &limitListener{Listener: l, name: name, perIP: map[string]int{}}
+	return limitConnectionsTo(l, name, maxConnsPerService, maxConnsPerIP)
+}
+
+// limitConnectionsTo is limitConnections with other limits (the tarpit has its own, smaller ones,
+// so it never takes the slots of the real services: each listener counts only its own connections).
+func limitConnectionsTo(l net.Listener, name string, maxTotal, maxPerIP int) net.Listener {
+	return &limitListener{Listener: l, name: name, maxTotal: maxTotal, maxPerIP: maxPerIP, perIP: map[string]int{}}
 }
 
 // Accept returns the next connection that fits the limits.
@@ -60,7 +68,7 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		ip := remoteIP(conn)
 		if !l.acquire(ip) {
 			l.logRarely("too many connections (limit: %d in total, %d per IP) - rejecting the one from %s",
-				maxConnsPerService, maxConnsPerIP, ip)
+				l.maxTotal, l.maxPerIP, ip)
 			conn.Close()
 			continue
 		}
@@ -72,7 +80,7 @@ func (l *limitListener) Accept() (net.Conn, error) {
 func (l *limitListener) acquire(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.total >= maxConnsPerService || l.perIP[ip] >= maxConnsPerIP {
+	if l.total >= l.maxTotal || l.perIP[ip] >= l.maxPerIP {
 		return false
 	}
 	l.total++
@@ -114,8 +122,8 @@ type limitedConn struct {
 //
 // A slot is freed only minSlotTime after Accept, even if the client left sooner. Otherwise a bot
 // connecting and closing in a loop makes hundreds of sessions a second (2 events each, measured:
-// 1300 events/s from one IP on Telnet) and buries the other events. Now at most maxConnsPerIP new
-// connections per second per IP, maxConnsPerService per service. Longer sessions see no change.
+// 1300 events/s from one IP on Telnet) and buries the other events. Now at most maxPerIP new
+// connections per second per IP, maxTotal per listener. Longer sessions see no change.
 func (c *limitedConn) Close() error {
 	c.once.Do(func() {
 		if wait := minSlotTime - time.Since(c.accepted); wait > 0 {
