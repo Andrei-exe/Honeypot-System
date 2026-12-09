@@ -10,6 +10,20 @@ import ipaddress
 MIN_SCORE = 25   # suma de puncte de la care un IP merita blocat
 
 
+def usable(ips):
+    """Doar adresele pe care un firewall le accepta: fara "fe80::1%eth0" (zona IPv6, salvate inainte
+    ca validarea sa le refuze) si fara text care nu e IP."""
+    good = []
+    for ip, score in ips:
+        try:
+            address = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if not getattr(address, "scope_id", None):
+            good.append((ip, score))
+    return good
+
+
 def as_plain(ips):
     """O singura coloana de IP-uri."""
     return "\n".join(ip for ip, _ in ips)
@@ -47,6 +61,7 @@ def as_fail2ban(ips):
 
 def format_blocklist(ips, fmt="plain"):
     """[(ip, scor)] (Engine.blocklist) -> text gata de folosit. fmt: plain / nftables / fail2ban."""
+    ips = usable(ips)
     if fmt == "nftables":
         return as_nftables(ips)
     if fmt == "fail2ban":

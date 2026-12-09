@@ -1,5 +1,7 @@
 *.json
 *.jsonl
+# tabelul hibrid invatat (label_journeys.py train): doar numere, versionat in git
+!journey_weights.json
 # copiile bazei facute de rebuild_db.py (honeypot.db.old-<data>, cu -wal / -shm): *.db din
 # .gitignore-ul principal nu le prinde, dar au aceleasi parole si IP-uri ale atacatorilor
 *.db.old-*

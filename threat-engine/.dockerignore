@@ -3,6 +3,8 @@
 # data (events, alerts) - it contains passwords from attacks; in the container it lives on the volume, in /data
 *.jsonl
 *.json
+# the learned hybrid table (label_journeys.py train): numbers only, it ships with the image
+!journey_weights.json
 *.db
 *.db-wal
 *.db-shm

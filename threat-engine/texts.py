@@ -26,13 +26,28 @@ RULE_LABELS = {
     "background_process": "porneste ceva in fundal",
     "shell_probe": "testeaza daca shell-ul e real (echo -e, tipic Mirai)",
     "cron_persistence": "programeaza o comanda (persistenta)",
+    "boot_persistence": "se pune sa porneasca la boot (persistenta)",
+    "service_persistence": "isi face serviciu systemd (persistenta)",
+    "persistence_check": "se uita ce porneste singur (crontab -l, rc.local)",
+    "account_create": "isi face un cont nou",
+    "cryptominer": "porneste un miner",
     "download_command": "descarcare",
     "netcat": "netcat",
     "network_scan": "scaneaza reteaua",
     "busybox_probe": "testeaza busybox (tipic Mirai)",
     "user_discovery": "afla cu ce cont a intrat",
     "system_discovery": "afla ce sistem e",
+    "hardware_discovery": "afla procesorul si placa video (pregatire de miner)",
+    "competitor_check": "cauta sau opreste minerii concurenti",
+    "credential_harvest": "cauta sesiunea Telegram",
+    "sms_harvest": "cauta modemuri GSM si SMS-uri",
+    "password_change": "schimba parola",
+    "attribute_change": "schimba atributele fisierelor (chattr)",
+    "firewall_tamper": "slabeste firewall-ul sau restrictiile de acces",
+    "lateral_movement": "se intinde spre alte masini (vierme SSH)",
+    "honeypot_check": "verifica daca e un honeypot",
     # web
+    "web_php_cgi": "exploit PHP-CGI (CVE-2024-4577)",
     "web_log4shell": "Log4Shell",
     "web_shellshock": "Shellshock",
     "web_command_injection": "incearca sa ruleze comenzi",
@@ -71,6 +86,63 @@ REASON_TEMPLATES = {
     "honeytoken_read": "citeste fisier-momeala ({secret} din {file}): {command}",
     "honeytoken_login": ("login cu secret-momeala ({secret} din {file}): {user}:{password}"
                          " - cineva a citit fisierul inainte"),
+    "honeypot_login": "login de test pentru honeypot ({match}): {user}:{password}",
+    "distributed_brute_force": ("brute force distribuit pe contul {user}: {count} IP-uri, fiecare cu cel mult"
+                                " {quiet} parole gresite in {minutes} minute"),
+}
+
+# numele scurt al regulilor care au text propriu (pentru liste: incidente, fisa unui atacator)
+SHORT_LABELS = {
+    "download_attempt": "incercare de descarcare",
+    "file_download": "descarcare fisier",
+    "login_success": "login reusit",
+    "critical_user_login": "login pe cont critic",
+    "brute_force": "brute force",
+    "port_probe": "probe pe port",
+    "honeytoken_read": "citeste fisier-momeala",
+    "honeytoken_login": "login cu secret-momeala",
+    "honeypot_login": "login de test pentru honeypot",
+    "distributed_brute_force": "brute force distribuit",
+}
+
+
+def rule_label(code):
+    """Numele scurt al unei reguli, dupa cod."""
+    return RULE_LABELS.get(code) or SHORT_LABELS.get(code) or code
+
+
+# --- etichete (tags.py, sessions.py, profiles.py) ----------------------------
+
+TAG_LABELS = {
+    "redtail": "Redtail (botnet de minat)",
+    "nmap": "Nmap",
+    "nuclei": "Nuclei",
+    "sqlmap": "sqlmap",
+    "nikto": "Nikto",
+    "wpscan": "WPScan",
+    "zgrab": "ZGrab",
+    "masscan": "masscan",
+    "metasploit": "Metasploit",
+    "go_http": "client HTTP scris in Go",
+    "python_requests": "Python requests",
+    "python_urllib": "Python urllib",
+    "curl": "curl",
+    "wget": "wget",
+    "censys": "Censys (scaner de cercetare)",
+    "expanse": "Palo Alto Expanse (scaner de cercetare)",
+    "driftnet": "Driftnet (scaner de cercetare)",
+    "bot_345gs5662d34": "botnetul 345gs5662d34",
+    "command_as_username": "trimite comenzi in loc de user (bot)",
+    "fast_persistence": "persistenta la cateva secunde dupa login (vierme automat)",
+    "human_like": "ritm de om: merita citita de mana",
+    "returned_after_pause": "revine dupa o pauza lunga",
+    "iot_default_passwords": "parole din fabrica IoT (lista Mirai)",
+}
+
+CLASSIFICATION_LABELS = {
+    "benign": "benign (scaner cunoscut)",
+    "malicious": "malitios",
+    "unknown": "necunoscut",
 }
 
 # ce secret e intr-un fisier-momeala
@@ -91,6 +163,40 @@ STAGE_LABELS = {
     "persistence": "persistenta",
 }
 
+# --- parcursul atacatorului (journey.py) ------------------------------------
+
+MOVE_LABELS = {
+    "look": "se uita",
+    "trap": "verifica daca e capcana",
+    "get": "aduce o unealta",
+    "run": "o ruleaza",
+    "stay": "isi asigura revenirea",
+    "hide": "se ascunde",
+    "compete": "da afara concurenta",
+    "cpu": "foloseste procesorul",
+    "take": "fura date",
+    "spread": "ataca mai departe",
+    "control": "preia controlul de la distanta",
+    "destroy": "distruge",
+}
+
+JOURNEY_TYPE_LABELS = {
+    "remote_control": "preia controlul (reverse shell)",
+    "cryptominer": "miner de cripto",
+    "botnet_loader": "recruteaza masina in botnet (aduce si ruleaza)",
+    "tool_fetch": "aduce unelte, dar nu le-a rulat inca",
+    "runs_code": "ruleaza ceva pe masina",
+    "persistence": "isi lasa usa deschisa (persistenta)",
+    "destroyer": "distruge",
+    "data_thief": "hot de date",
+    "pivot": "foloseste masina ca trambulina",
+    "competitor_killer": "pregateste masina pentru el (da afara concurenta)",
+    "covers_tracks": "isi ascunde urmele",
+    "honeypot_tester": "verifica daca e capcana",
+    "recon": "curios / recunoastere",
+    "no_goal": "fara un scop recunoscut",
+}
+
 # --- campanii (correlation.py) si familii (clustering.py) -------------------
 
 CAMPAIGN_REASONS = {
@@ -99,10 +205,13 @@ CAMPAIGN_REASONS = {
     "same_server": "acelasi server de malware",
     "same_malware": "acelasi fisier de malware",
     "similar_passwords": "liste de parole asemanatoare",
+    "same_script": "acelasi script (aceleasi comenzi, in aceeasi ordine)",
+    "same_subnet": "aceeasi retea /24, acelasi protocol, in aceeasi ora",
 }
 
 FAMILY_LABELS = {
     "iot_botnet": "botnet IoT (tip Mirai)",
+    "ssh_worm": "vierme SSH (se intinde singur)",
     "cryptominer": "miner de cripto",
     "reverse_shell": "acces prin reverse shell",
     "ssh_key": "isi lasa cheia SSH",
@@ -123,10 +232,30 @@ def stage_labels(codes):
 
 
 def present_stages(item):
-    """Fisa unei sesiuni sau a unui atacator: 'stages' = textele, 'stage_codes' = codurile."""
+    """Fisa unei sesiuni sau a unui atacator: 'stages' = textele, 'stage_codes' = codurile;
+    'tags' raman coduri, textele lor sunt in 'tag_labels' (la fel 'classification')."""
     view = dict(item)
     view["stage_codes"] = list(item["stages"])
     view["stages"] = stage_labels(item["stages"])
+    view["tag_labels"] = [TAG_LABELS.get(tag, tag) for tag in item.get("tags", [])]
+    if "classification" in item:
+        view["classification_label"] = CLASSIFICATION_LABELS.get(item["classification"], item["classification"])
+    if item.get("journey"):
+        view["journey"] = present_journey(item["journey"])
+    return view
+
+
+def present_journey(journey):
+    view = dict(journey)
+    view["type_label"] = JOURNEY_TYPE_LABELS.get(journey["type"], journey["type"])
+    view["move_labels"] = [MOVE_LABELS.get(move, move) for move in journey["moves"]]
+    view["also_labels"] = [JOURNEY_TYPE_LABELS.get(code, code) for code in journey["also"]]
+    return view
+
+
+def present_incident(incident):
+    view = dict(incident)
+    view["rule_labels"] = [rule_label(code) for code in incident["rules"]]
     return view
 
 

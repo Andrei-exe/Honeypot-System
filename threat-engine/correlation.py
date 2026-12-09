@@ -6,6 +6,9 @@
 #   - incearca liste de parole foarte asemanatoare (acelasi dictionar / acelasi botnet)
 #   - unul a citit un fisier-momeala si celalalt i-a folosit secretul la login
 #     (sau amandoi au folosit secretul aceluiasi fisier): l-au primit de la cine l-a citit
+#   - ruleaza acelasi script: aceleasi comenzi, in aceeasi ordine, dupa normalizare (fingerprint.py)
+#   - vin din aceeasi retea /24 (IPv6: /64), pe acelasi protocol, la cel mult o ora unul de altul.
+#     Doar reteaua nu ajunge: la acelasi hosting stau si atacatori fara legatura intre ei.
 #
 # Apoi grupam toate IP-urile legate intre ele: un grup = o campanie.
 # Asa recuperezi un botnet chiar daca vine de pe sute de IP-uri diferite.
@@ -16,15 +19,21 @@
 #   - pentru parole comparam doar listele care au macar o parola rara in comun (prefix filtering),
 #     si o singura data fiecare lista diferita (multi boti incearca exact aceeasi lista).
 
+import ipaddress
 from collections import Counter
+from datetime import timedelta
 from urllib.parse import urlparse
 
+from events import parse_time
 from filters import honeytoken_files_read, honeytokens_used
+from fingerprint import script_hash
 
 # cat de asemanatoare trebuie sa fie doua liste de parole ca sa le consideram "acelasi botnet":
 # 3/5 = 60%. Tinut ca fractie de numere intregi: cu float, 0.6 * 5 da 3.0000000000000004.
 SIMILAR_NUM, SIMILAR_DEN = 3, 5
 MIN_PASSWORDS = 3
+
+SUBNET_WINDOW = timedelta(hours=1)   # aceeasi retea + acelasi protocol, la cel mult o ora distanta
 
 
 class UnionFind:
@@ -73,7 +82,10 @@ def gather_indicators(summaries):
         ip = summary["source_ip"]
         if ip not in indicators:
             indicators[ip] = {"servers": set(), "malware": set(), "passwords": set(),
-                              "read": set(), "used": set()}
+                              "read": set(), "used": set(), "scripts": set()}
+        fingerprint = script_hash(summary.get("commands", []))   # si pentru fisele salvate fara el
+        if fingerprint:
+            indicators[ip]["scripts"].add(fingerprint)
         for url in summary.get("downloads", []):
             host = download_host(url)
             if host:
@@ -178,6 +190,34 @@ def link_similar_passwords(indicators, groups, evidence):
                 evidence.append((same_list[passwords][0], "similar_passwords"))
 
 
+def subnet_of(ip):
+    """'1.2.3.4' -> '1.2.3.0/24'; IPv6 -> reteaua /64; None daca nu e un IP."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    prefix = 24 if address.version == 4 else 64
+    return str(ipaddress.ip_network(f"{address}/{prefix}", strict=False))
+
+
+def link_subnets(summaries, groups, evidence):
+    """Uneste IP-urile din aceeasi retea care ataca pe acelasi protocol la cel mult o ora distanta.
+    Sortam sesiunile fiecarei (retea, protocol) dupa ora si legam doar vecinii: doua IP-uri ajung in
+    acelasi grup exact cand le leaga un sir de sesiuni la cel mult o ora una de alta."""
+    buckets = {}
+    for summary in summaries:
+        when = parse_time(summary.get("start"))
+        subnet = subnet_of(summary.get("source_ip") or "")
+        if when is not None and subnet is not None:
+            buckets.setdefault((subnet, summary.get("protocol")), []).append((when, summary["source_ip"]))
+    for sessions in buckets.values():
+        sessions.sort()
+        for (before, first), (after, second) in zip(sessions, sessions[1:]):
+            if first != second and after - before <= SUBNET_WINDOW:
+                groups.union(first, second)
+                evidence.append((first, "same_subnet"))
+
+
 def correlate(summaries):
     """Intoarce campaniile: grupuri de cel putin 2 IP-uri legate, cu ce au in comun (coduri)."""
     indicators = gather_indicators(summaries)
@@ -190,6 +230,8 @@ def correlate(summaries):
     link_shared(invert(indicators, "malware", keep=lambda url: download_host(url) == ""),
                 groups, evidence, "same_malware")
     link_similar_passwords(indicators, groups, evidence)
+    link_shared(invert(indicators, "scripts"), groups, evidence, "same_script")
+    link_subnets(summaries, groups, evidence)
 
     reasons = {}
     for ip, reason in evidence:

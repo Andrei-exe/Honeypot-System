@@ -26,6 +26,11 @@ from profiles import attacker_profile
 from correlation import correlate
 from clustering import cluster
 from blocklist import MIN_SCORE
+from classification import known_scanner
+from incidents import incidents
+from reports import compare_nodes, downloads_by_kind, markdown_report
+from intel import IntelStore, public_ip
+from journey import LEVELS, assess, from_summaries, load_weights
 
 RECENT_ALERTS = 500   # cate alerte vede dashboard-ul (cele mai noi)
 MAX_SESSIONS = 2000   # pe cate sesiuni (cele mai noi) se calculeaza palnia, campaniile si familiile
@@ -48,6 +53,11 @@ class Engine:
         self.version = 0                     # creste la fiecare lot salvat: spune cache-ului ca s-au schimbat datele
         self.cache = {}                      # nume -> (versiune, cand, rezultat)
         self.cache_lock = threading.Lock()
+        # de la pornire, pentru /metrics (metrics.py); se schimba doar sub self.lock
+        self.counters = {"batches": 0, "received": 0, "accepted": 0, "duplicates": 0, "rejected": 0,
+                         "alerts": 0, "save_errors": 0, "last_batch": 0}
+        self.intel = IntelStore()            # raspunsurile containerului intel/ (doar in RAM)
+        self.weights = load_weights()        # tabelul hibrid al parcursului (journey.py); None = fara tabel
 
     def visible(self, item):
         """Filtrul de citire: intra in statistici si pe dashboard?"""
@@ -79,8 +89,9 @@ class Engine:
                     seen.add(event["event_id"])
                     fresh.append(event)
 
-            logins = {e["source_ip"] for e in fresh if e["event_type"] == "login_attempt"}
-            saved_tracker = self.tracker.snapshot(logins)
+            logins = [e for e in fresh if e["event_type"] == "login_attempt"]
+            users = {((e.get("credentials") or {}).get("username") or "").strip().lower() for e in logins}
+            saved_tracker = self.tracker.snapshot({e["source_ip"] for e in logins}, users)
             alerts = []
             for event in fresh:
                 alert = self.analyze(event)
@@ -91,8 +102,14 @@ class Engine:
                 self.storage.save(fresh, alerts, rejected)
             except BaseException:
                 self.tracker.restore(saved_tracker)
+                self.counters["save_errors"] += 1
                 raise
             self.version += 1
+            for key, value in (("batches", 1), ("received", len(items)), ("accepted", len(fresh)),
+                               ("duplicates", len(events) - len(fresh)), ("rejected", len(rejected)),
+                               ("alerts", len(alerts))):
+                self.counters[key] += value
+            self.counters["last_batch"] = int(time.time())
 
         by_id = {event["event_id"]: event for event in fresh}
         return {
@@ -152,7 +169,26 @@ class Engine:
         summaries = self.summaries(ip)
         alerts = [alert_view(alert, event)
                   for alert, event in self.storage.recent_alerts(self.recent_limit, self.include_internal, ip)]
-        return attacker_profile(ip, summaries, alerts, self.storage.ip_totals(self.include_internal, ip))
+        return attacker_profile(ip, summaries, alerts, self.storage.ip_totals(self.include_internal, ip),
+                                intel=self.intel.get("ip", ip), weights=self.weights)
+
+    def journeys(self):
+        """Parcursul fiecarui IP care a dat comenzi, din ultimele MAX_SESSIONS sesiuni; cele mai grave primele."""
+        def compute():
+            by_ip = {}
+            for summary in self.summaries():
+                by_ip.setdefault(summary["source_ip"], []).append(summary)
+            rows = []
+            for ip, group in by_ip.items():
+                commands, downloads = from_summaries(group)
+                if commands:
+                    last_seen = max((s["end"] or s["start"] or "") for s in group)
+                    rows.append({"ip": ip, "sessions": len(group), "last_seen": last_seen,
+                                 **assess(commands, downloads, self.weights)})
+            rows.sort(key=lambda row: (LEVELS.index(row["severity"]), LEVELS.index(row["typology_severity"]),
+                                       row["last_seen"]), reverse=True)
+            return rows
+        return self.cached("journeys", compute, self.cache_seconds)
 
     def campaigns(self):
         return self.cached("campaigns", lambda: correlate(self.summaries()), self.cache_seconds)
@@ -160,10 +196,60 @@ class Engine:
     def families(self):
         return self.cached("families", lambda: cluster(self.summaries()), self.cache_seconds)
 
+    def incidents(self):
+        """Ultimele alerte (cele RECENT_ALERTS) adunate in incidente (incidents.py)."""
+        return self.cached("incidents", lambda: incidents(self.alerts()[1]), self.fast_cache)
+
+    def nodes(self):
+        return self.cached("nodes", lambda: compare_nodes(self.summaries()), self.cache_seconds)
+
+    def downloads(self):
+        return self.cached("downloads", lambda: downloads_by_kind(self.summaries()), self.cache_seconds)
+
+    def report(self):
+        """Raportul Markdown (reports.markdown_report), din ce stie deja engine-ul."""
+        def compute():
+            return markdown_report(self.stats_dict(), self.rule_counts(), self.incidents(), self.campaigns(),
+                                   self.families(), self.downloads(), self.blocklist(),
+                                   datetime.now(timezone.utc).isoformat())
+        return self.cached("report", compute, self.cache_seconds)
+
     def blocklist(self):
-        """[(ip, scor adunat)] pentru IP-urile de blocat, din TOATE alertele (nu doar ultimele 500)."""
-        return self.cached("blocklist", lambda: self.storage.ip_scores(self.include_internal, MIN_SCORE),
-                           self.cache_seconds)
+        """[(ip, scor adunat)] pentru IP-urile de blocat, din TOATE alertele (nu doar ultimele 500).
+        Fara scanerele de cercetare cunoscute (classification.py): ele nu ataca, doar numara."""
+        def compute():
+            scores = self.storage.ip_scores(self.include_internal, MIN_SCORE)
+            return [(ip, score) for ip, score in scores
+                    if known_scanner(ip) is None and self.intel.benign_actor(ip) is None]
+        return self.cached("blocklist", compute, self.cache_seconds)
+
+    def intel_pending(self, limit):
+        """Ce sa caute intel/: IP-urile din blocklist si din ultimele alerte (doar cele de pe internet),
+        apoi adresele de descarcare. Pentru fiecare IP: regulile lui si daca e de blocat (pentru raportarea
+        optionala la AbuseIPDB). Cele cautate in ultimele 24 de ore nu mai apar (intel.INTEL_TTL)."""
+        blocklist = [ip for ip, _ in self.blocklist()]   # cele mai periculoase primele
+        blocked = set(blocklist)
+        rules = {}
+        for alert in self.alerts()[1]:
+            rules.setdefault(alert.get("source_ip"), set()).add(alert.get("rule"))
+        candidates = []
+        for ip in blocklist + list(rules):
+            if public_ip(ip or ""):
+                candidates.append({"kind": "ip", "value": ip, "block": ip in blocked,
+                                   "rules": sorted(rule for rule in rules.get(ip, ()) if rule)})
+        for summary in self.summaries():
+            for url in summary.get("downloads", []):
+                candidates.append({"kind": "url", "value": url})
+        return self.intel.pending(candidates, limit=limit)
+
+    def intel_results(self, results):
+        """Raspunsurile de la intel/ -> (primite, refuzate). Schimba blocklist-ul (scanerele confirmate ies)."""
+        accepted, refused = self.intel.merge(results)
+        if accepted:
+            with self.cache_lock:
+                self.cache.pop("blocklist", None)
+                self.cache.pop("report", None)
+        return accepted, refused
 
     def rule_counts(self):
         """De cate ori a dat alerta fiecare regula, din TOATE alertele (pentru ATT&CK Navigator)."""

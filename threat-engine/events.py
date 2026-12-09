@@ -86,8 +86,12 @@ def find_problem(item):
     except OverflowError:
         return "bad:timestamp"
     try:
-        ipaddress.ip_address(item["source_ip"])
+        address = ipaddress.ip_address(item["source_ip"])
     except ValueError:
+        return "bad:source_ip"
+    if getattr(address, "scope_id", None):
+        # "fe80::1%eth0" e valid pentru Python, dar nu e o adresa de pe internet: in blocklist-ul
+        # nftables ar face ca nft sa refuze tot fisierul
         return "bad:source_ip"
     for field in PORT_FIELDS:
         value = item.get(field)
