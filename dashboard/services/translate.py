@@ -12,6 +12,22 @@ import re
 
 # "<label> (<match>): <command>"  and  "<label> (<match>) pe ruta: <path>"
 RULE_LABELS = {
+    "se pune sa porneasca la boot (persistenta)": "sets itself to start at boot (persistence)",
+    "isi face serviciu systemd (persistenta)": "creates a systemd service (persistence)",
+    "se uita ce porneste singur (crontab -l, rc.local)": "checks what starts on its own (crontab -l, rc.local)",
+    "afla procesorul si placa video (pregatire de miner)": "checks the CPU and GPU (preparing a miner)",
+    "slabeste firewall-ul sau restrictiile de acces": "weakens the firewall or access rules",
+    "schimba atributele fisierelor (chattr)": "changes file attributes (chattr)",
+    "se intinde spre alte masini (vierme SSH)": "spreads to other machines (SSH worm)",
+    "cauta sau opreste minerii concurenti": "looks for or kills competing miners",
+    "exploit PHP-CGI (CVE-2024-4577)": "PHP-CGI exploit (CVE-2024-4577)",
+    "cauta modemuri GSM si SMS-uri": "looks for GSM modems and SMS messages",
+    "verifica daca e un honeypot": "checks whether this is a honeypot",
+    "cauta sesiunea Telegram": "looks for the Telegram session",
+    "isi face un cont nou": "creates a new account",
+    "porneste un miner": "starts a crypto miner",
+    "schimba parola": "changes the password",
+    "Shellshock": "Shellshock",
     "isi lasa cheia SSH (persistenta)": "plants an SSH key (persistence)",
     "testeaza daca shell-ul e real (echo -e, tipic Mirai)": "checks if the shell is real (echo -e, typical Mirai)",
     "programeaza o comanda (persistenta)": "schedules a command (persistence)",
@@ -53,6 +69,9 @@ SECRET_LABELS = {
     "contul PPPoE": "PPPoE account",
 }
 
+_DIST_BRUTE = re.compile(
+    r"^brute force distribuit pe contul (.*): (\d+) IP-uri, fiecare cu cel mult (\d+) parole gresite in (\d+) minute$"
+)
 _BRUTE = re.compile(r"^atac brute-force detectat \((\d+) parole gresite in (\d+) minut(?:e|)\)$")
 _SECRET = re.compile(r"\((" + "|".join(re.escape(k) for k in SECRET_LABELS) + r") din ([^)]*)\)")
 
@@ -63,6 +82,7 @@ PREFIXES = (
     ("login REUSIT cu ", "successful login with "),
     ("login pe cont critic: ", "login on a privileged account: "),
     ("probe pe portul ", "probe on port "),
+    ("login de test pentru honeypot ", "honeypot test login "),
     ("citeste fisier-momeala ", "reads decoy file "),
     ("login cu secret-momeala ", "login with decoy secret "),
 )
@@ -78,6 +98,10 @@ def _secrets(text):
 def translate_reason(text):
     if not isinstance(text, str) or not text:
         return text or ""
+    m = _DIST_BRUTE.match(text)
+    if m:
+        return (f"distributed brute force on account {m.group(1)}: {m.group(2)} IPs, "
+                f"each with at most {m.group(3)} wrong passwords in {m.group(4)} minutes")
     m = _BRUTE.match(text)
     if m:
         return f"brute-force attack detected ({m.group(1)} wrong passwords in {m.group(2)} minutes)"
@@ -129,6 +153,21 @@ RECOMMENDATIONS = {
     "Nu publica fisiere de configurare (.env, .git) sau panouri de administrare pe internet.": "Do not publish configuration files (.env, .git) or admin panels on the internet.",
     "Normal dupa un login reusit: important e cum a intrat, vezi alertele de login.": "Normal after a successful login: what matters is how it got in, see the login alerts.",
     "Inchide in firewall porturile pe care nu le folosesti.": "Close the ports you do not use in the firewall.",
+    "Verifica periodic /etc/rc.local, /etc/init.d si serviciile systemd noi (systemctl list-unit-files --state=enabled).": "Regularly check /etc/rc.local, /etc/init.d and new systemd services (systemctl list-unit-files --state=enabled).",
+    "Doar s-a uitat ce porneste singur; urmareste daca dupa asta scrie in crontab sau in rc.local.": "It only looked at what starts on its own; watch whether it then writes to crontab or rc.local.",
+    "Cauta conturi noi in /etc/passwd (mai ales cu UID 0) si sterge-le; doar chei SSH, fara parole.": "Look for new accounts in /etc/passwd (especially with UID 0) and delete them; SSH keys only, no passwords.",
+    "Opreste procesul, blocheaza porturile pool-urilor de minat (3333, 4444, 5555) spre exterior si cauta cum a pornit (cron, systemd).": "Stop the process, block outgoing mining pool ports (3333, 4444, 5555) and find how it started (cron, systemd).",
+    "Urmareste procesele care tin procesorul sau placa video la 100%: dupa recunoasterea asta urmeaza de obicei un miner.": "Watch for processes that keep the CPU or GPU at 100%: this kind of check is usually followed by a miner.",
+    "Cine cauta alti mineri vrea masina doar pentru el: cauta xmrig si procese ascunse pe serverele reale.": "Whoever looks for other miners wants the machine for itself: look for xmrig and hidden processes on real servers.",
+    "Nu lasa Telegram Desktop logat pe servere; inchide sesiunile active (Settings > Devices) daca cineva a avut shell.": "Do not leave Telegram Desktop logged in on servers; end active sessions (Settings > Devices) if someone had a shell.",
+    "Tine modemurile GSM departe de serverele expuse si restrange accesul la /dev/ttyGSM* si la folderul cu SMS-uri.": "Keep GSM modems away from exposed servers and restrict access to /dev/ttyGSM* and the SMS folder.",
+    "Foloseste doar chei SSH si verifica parola root: un atacator care o schimba te lasa pe dinafara.": "Use SSH keys only and check the root password: an attacker who changes it locks you out.",
+    "Cauta cu lsattr fisierele imutabile (chattr +i): asa se apara malware-ul de stergere.": "Use lsattr to find immutable files (chattr +i): that is how malware protects itself from deletion.",
+    "Urmareste schimbarile din firewall si din /etc/hosts.deny (ex. cu AIDE) si alerteaza la orice modificare.": "Watch for changes to the firewall and /etc/hosts.deny (e.g. with AIDE) and alert on any change.",
+    "Sterge sshpass de pe servere si limiteaza SSH-ul spre exterior: un server compromis nu trebuie sa intre in altele.": "Remove sshpass from servers and limit outgoing SSH: a compromised server must not log in to others.",
+    "Atacatorul verifica daca e intr-o capcana: e unul mai atent, urmareste ce face mai departe.": "The attacker is checking for a trap: a more careful one, so watch what it does next.",
+    "Actualizeaza PHP (CVE-2024-4577) si nu rula PHP ca CGI pe Windows.": "Update PHP (CVE-2024-4577) and do not run PHP as CGI on Windows.",
+    "Brute force-ul impartit pe multe IP-uri ocoleste fail2ban: pe SSH doar chei, fara parole.": "Brute force spread over many IPs gets past fail2ban: SSH keys only, no passwords.",
 }
 
 
@@ -142,6 +181,7 @@ def translate_recommendation(text):
 
 FAMILIES = {
     "botnet IoT (tip Mirai)": "IoT botnet (Mirai-like)",
+    "vierme SSH (se intinde singur)": "SSH worm (spreads on its own)",
     "miner de cripto": "crypto miner",
     "acces prin reverse shell": "reverse shell access",
     "isi lasa cheia SSH": "plants an SSH key",
@@ -168,6 +208,8 @@ CAMPAIGN_REASONS = {
     "acelasi server de malware": "same malware server",
     "acelasi fisier de malware": "same malware file",
     "liste de parole asemanatoare": "similar password lists",
+    "acelasi script (aceleasi comenzi, in aceeasi ordine)": "same script (same commands, in the same order)",
+    "aceeasi retea /24, acelasi protocol, in aceeasi ora": "same /24 network, same protocol, within the same hour",
 }
 
 
