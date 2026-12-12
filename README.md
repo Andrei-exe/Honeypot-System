@@ -120,6 +120,9 @@ All settings live in `.env`; see `.env.example` for every option. Apply changes 
 | `TARPIT_TELNET_PORT`, `TARPIT_TR069_PORT` | `7023`, `7547` | Tarpit ports on the host (on a server: `2323` and `7547`; locally 2323 is already Telnet's) |
 | `DASHBOARD_PORT` | `8050` | Dashboard port, always bound to `127.0.0.1` |
 | `INCLUDE_INTERNAL` | `true` | Also alert on private IPs (needed for local testing) |
+| `COMPOSE_PROFILES` | empty | Optional containers to start with every `docker compose` command; `monitoring` adds Prometheus (see [Monitoring](#monitoring-optional)) |
+| `PROMETHEUS_PORT` | `9090` | Prometheus port, always bound to `127.0.0.1` |
+| `PROMETHEUS_RETENTION` | `30d` | How long Prometheus keeps its metrics |
 
 ## Useful commands
 
@@ -163,7 +166,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
 
 - **What attackers can reach:** only the agent. It runs as a non-root user in a distroless image that has no shell.
 - **The threat engine** has no published ports and no internet access. It sits only on an internal Docker network.
-- **The dashboard** has no authentication, so it is only ever bound to `127.0.0.1`.
+- **The dashboard** (and Prometheus, if enabled) has no authentication, so it is only ever bound to `127.0.0.1`.
 - **Built-in limits:**
   - connections per service and per IP, with the tarpit's own smaller limits (100, and 3 per IP) counted apart;
   - timeouts copied from the real servers, which sending a byte now and then cannot stretch: 60 seconds for the whole Telnet login (BusyBox), 300 seconds from connecting to logging in over SSH (Dropbear), 5 seconds for an idle HTTP keep-alive connection and 100 requests per connection (lighttpd), plus 60 seconds for each shell command line;
@@ -176,9 +179,9 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
   - FTP never opens data connections;
   - SSH allows no port forwarding;
   - attacker downloads are logged but never performed.
-- **Read-only containers:** every container's filesystem is read-only (`read_only: true`). The only writable places are the named volumes mounted at `/data` (the SSH host key, and the threat engine's events and alerts), so a compromised process cannot drop files or modify code.
+- **Read-only containers:** every container's filesystem is read-only (`read_only: true`). The only writable places are the named volumes mounted at `/data` (the SSH host key, and the threat engine's events and alerts) and Prometheus's `/prometheus`, so a compromised process cannot drop files or modify code.
 - **No Linux capabilities:** every container drops all capabilities (`cap_drop: [ALL]`). The services listen on ports above 1024 and Docker maps them to 21/22/23/80, so they need none. Even a process that became root inside a container could not open raw sockets, change file ownership or bypass file permissions.
-- **No outbound connections (on the server):** the agent and the dashboard answer whoever connects to them, but cannot open new connections themselves: not to the internet, not to other networks, not to the host. This is enforced by host firewall rules (`deploy/egress-firewall.sh`, see [Deploying to a server](#deploying-to-a-server)), because Docker can only cut a network off completely, which would also remove its published ports. They also get no DNS for internet names (`dns: 127.0.0.1`), which would otherwise be a hidden way out. A healthy honeypot never connects out, so every blocked attempt is logged by the kernel with the prefix `honeypot-egress:`.
+- **No outbound connections (on the server):** the agent and the dashboard (and Prometheus, which shares the dashboard's network) answer whoever connects to them, but cannot open new connections themselves: not to the internet, not to other networks, not to the host. This is enforced by host firewall rules (`deploy/egress-firewall.sh`, see [Deploying to a server](#deploying-to-a-server)), because Docker can only cut a network off completely, which would also remove its published ports. They also get no DNS for internet names (`dns: 127.0.0.1`), which would otherwise be a hidden way out. A healthy honeypot never connects out, so every blocked attempt is logged by the kernel with the prefix `honeypot-egress:`.
 - **No privilege escalation:** every container runs with `no-new-privileges`, so setuid programs such as `su` or `passwd` (present in the Python images) start with the caller's user instead of root.
 - **Resource limits:** each container has a memory, CPU and process limit, so an attack or a bug cannot take down the whole server:
 
@@ -187,6 +190,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
   | honeypot-agent | 256 MB (Go heap soft limit 200 MiB) | 1 core | 128 |
   | threat-engine | 512 MB | 1 core | 64 |
   | dashboard | 128 MB | 0.5 core | 64 |
+  | prometheus (optional) | 256 MB | 0.5 core | 64 |
 
   In a local load test (see [Load testing](#load-testing)), the agent held 800 simultaneous sessions with about 30 MB of memory, and handled about 160 SSH login attempts per second with a quarter of one core (a wrong password is answered after about 300 ms, as Dropbear does). A process that goes over its memory limit is killed and the container restarts.
 - **Automatic restart:** every container comes back after a crash or a server reboot (`restart: unless-stopped`). A container you stop yourself stays stopped.
@@ -201,7 +205,8 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    - `BIND_IP=0.0.0.0`;
    - `PUBLIC_IP=` the server's public IP address;
    - `FTP_PORT=21`, `SSH_PORT=22`, `TELNET_PORT=23`, `HTTP_PORT=80`;
-   - `TARPIT_TELNET_PORT=2323` (`TARPIT_TR069_PORT` stays `7547`).
+   - `TARPIT_TELNET_PORT=2323` (`TARPIT_TR069_PORT` stays `7547`);
+   - optionally `COMPOSE_PROFILES=monitoring`, to run Prometheus too (see [Monitoring](#monitoring-optional)).
 4. Run `docker compose up -d --build`.
 5. Block outbound connections from the containers. The rules are applied now and again after every reboot or Docker restart:
 
@@ -213,7 +218,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    ```
 
    Check that they are active: `sudo iptables -S DOCKER-USER | grep br-honeynet` should print two rules. Blocked attempts show up in `sudo journalctl -k | grep honeypot-egress`. To turn them off: `sudo systemctl stop honeypot-egress`.
-6. Open the dashboard through an SSH tunnel: `ssh -p 52222 -L 8050:127.0.0.1:8050 user@server`, then browse to <http://127.0.0.1:8050>.
+6. Open the dashboard through an SSH tunnel: `ssh -p 52222 -L 8050:127.0.0.1:8050 user@server`, then browse to <http://127.0.0.1:8050>. With Prometheus, add `-L 9090:127.0.0.1:9090` to the same command.
 
 Docker's published ports bypass firewalls such as `ufw`, so keep the dashboard on `127.0.0.1`. The egress rules work alongside `ufw`; after enabling or reloading `ufw`, run the check from step 5 again. The rules cover IPv4 only, so leave IPv6 disabled on the Docker networks (the default).
 
@@ -337,6 +342,39 @@ docker compose exec -u root threat-engine rm /data/lists/firehol_level2.netset
 The attacker's page (`/api/attackers/<ip>`) gets a `reputation` field: which lists the IP is in.
 `/api/stats` shows how many lists were loaded. Keep the lists out of git (`threat-engine/lists/` is ignored).
 
+## Monitoring (optional)
+
+[Prometheus](https://prometheus.io) can keep a history of the threat engine's numbers: every 30 seconds it reads
+`/metrics` from the threat engine over the internal network and stores the values with their time, for 30 days
+by default. The dashboard shows what is happening now; Prometheus shows how it changed, including the health of
+the pipeline itself (batches received from the agent, rejected events, failed saves), which is not in the database.
+
+Start it with the `monitoring` profile, or put `COMPOSE_PROFILES=monitoring` in `.env` so that every
+`docker compose` command includes it:
+
+```bash
+docker compose --profile monitoring up -d
+```
+
+Then open <http://127.0.0.1:9090> (on a server, through the SSH tunnel), type a query and pick **Graph**:
+
+| Query | What it shows |
+|---|---|
+| `up{job="threat-engine"}` | `1` while the threat engine answers, `0` when it is down |
+| `sum by (type) (increase(honeypot_events_total[1h]))` | Events per hour, by type |
+| `sum by (severity) (increase(honeypot_alerts_total[1d]))` | Alerts per day, by severity |
+| `time() - honeypot_receiver_last_batch_timestamp_seconds` | Seconds since the last batch from the agent; it stays small on a live server, so a large value means the agent or its shipper is down (right after the threat engine starts, before the first batch, it is the whole Unix time) |
+| `increase(honeypot_receiver_save_errors_total[1h])` | Batches the database could not save (the agent sends them again) |
+| `increase(honeypot_receiver_rejected_total[1h])` | Events that failed validation |
+
+Counters ending in `_total` only go up, so use `increase()` or `rate()` on them. `honeypot_events_total` and
+`honeypot_alerts_total` come from the database; the `honeypot_receiver_*` counters start again from 0 when the
+threat engine restarts, which `increase()` and `rate()` take into account.
+
+The configuration is `prometheus/prometheus.yml`. Prometheus reads it only when it starts, so after changing it run
+`docker compose restart prometheus` (a `git pull` replaces the file, and a running container can keep the old copy). The history lives in the
+`honeypot-system_prometheus-data` volume. Prometheus does not send notifications by itself; it only answers queries.
+
 ## Repository layout
 
 ```
@@ -344,6 +382,7 @@ honeypot-agent/   Go: fake services, fake shell, event shipper (cmd/loadgen: loa
 threat-engine/    Python: event API, detection rules, offline analysis
 dashboard/        Python: web dashboard
 shared/           event-schema.json (event contract) and sample data
+prometheus/       optional Prometheus configuration (monitoring profile)
 deploy/           server setup: egress firewall script and its systemd unit
 ```
 
