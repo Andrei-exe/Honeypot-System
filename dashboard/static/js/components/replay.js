@@ -54,6 +54,17 @@ function buildSteps(s) {
   const proto = String(s.protocol || "").toUpperCase();
   const alerts = asList(s.related_alerts);
 
+  if (s.kind === "raw") {
+    steps.push({ kind: "info", text: `tarpit connection from ${s.source_ip || "unknown IP"}${s.target_port ? ` to port ${s.target_port}` : ""}` });
+    const raws = asList(s.raw_samples);
+    if (!raws.length) steps.push({ kind: "info", text: "the bot sent nothing, it only waited" });
+    raws.forEach((r) => steps.push({ kind: "cmd", prompt: "bytes> ", text: String(r), flag: classifyCommand(String(r)) }));
+    asList(s.downloads).forEach((u) => steps.push({ kind: "note", sev: "high", text: `download URL in the bytes: ${u} (nothing was downloaded)` }));
+    const d = s.duration_seconds;
+    steps.push({ kind: s.end ? "end" : "open", text: d === null || d === undefined ? "still held by the tarpit" : `released after ${Math.round(d)} s in the tarpit` });
+    return steps;
+  }
+
   steps.push({ kind: "info", text: `${proto} connection from ${s.source_ip || "unknown IP"}` });
 
   const success = s.successful_login ? String(s.successful_login) : "";

@@ -117,6 +117,7 @@ const PROTOCOL_LABELS = {
   TELNET: "Telnet",
   FTP: "FTP",
   HTTP: "HTTP",
+  TCP_RAW: "Tarpit",
 };
 
 export function badgeSeverity(sev) {

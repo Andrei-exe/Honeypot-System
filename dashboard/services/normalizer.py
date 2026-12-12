@@ -196,9 +196,23 @@ def normalize_session(summary, ip_families=None, alerts_by_session=None):
     stage_weight = len(stages) * 14
     risk_score = min(100, stage_weight + len(commands) * 4 + len(downloads) * 20 + (25 if honeytoken_hit else 0))
 
+    # Tarpit (TCP_RAW): the port it hit and the first bytes the bot sent (already escaped by the agent)
+    target_port = summary.get("target_port")
+    raw_samples = []
+    for al in session_alerts:
+        target_port = target_port or al.get("target_port")
+        raw = (al.get("payload_details") or {}).get("raw_data") or ""
+        if raw and raw not in raw_samples:
+            raw_samples.append(raw)
+    for raw in summary.get("raw_data") or []:
+        if isinstance(raw, str) and raw and raw not in raw_samples:
+            raw_samples.append(raw)
+
     return {
         "session_id": sid,
         "source_ip": ip,
+        "target_port": target_port,
+        "raw_samples": raw_samples[:5],
         "protocol": proto,
         "kind": "http" if is_http else ("interactive" if is_interactive else "raw"),
         "node_id": summary.get("node_id") or "gateway",

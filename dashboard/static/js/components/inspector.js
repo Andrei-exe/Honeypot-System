@@ -188,6 +188,15 @@ function alertBody(al, tab) {
 /* ---------- Session ---------- */
 
 function sessionStory(s) {
+  if (s.kind === "raw") {
+    const held = s.duration_seconds === null || s.duration_seconds === undefined
+      ? "and is still being held"
+      : `and held it for ${escapeHtml(String(Math.round(s.duration_seconds)))} s`;
+    const port = s.target_port ? ` on port ${escapeHtml(String(s.target_port))}` : "";
+    const sent = asList(s.raw_samples).length ? ", after it sent some bytes" : "";
+    const url = asList(s.downloads).length ? ` <strong>It tried to download ${plural(asList(s.downloads).length, "file", "files")}.</strong>` : "";
+    return `${ipLink(s.source_ip)} connected to the tarpit${port}${sent}. The tarpit answered one byte at a time ${held}.${url}`;
+  }
   const parts = [`${ipLink(s.source_ip)} connected over ${escapeHtml(s.protocol)}`];
   if (s.protocol === "HTTP") {
     const n = asList(s.http_requests).length;
