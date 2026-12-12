@@ -167,7 +167,9 @@ services:
   # Only on 127.0.0.1 (on a VPS: through the SSH tunnel). Config: deploy/prometheus.yml.
   prometheus:
     profiles: [monitoring]
-    image: prom/prometheus:v3.5.0
+    # 3.13 = the current LTS line, supported until 2027-07-31 (3.5 is end of life since 2026-07-31).
+    # Dependabot does not watch Docker images: bump it by hand within 3.13.x.
+    image: prom/prometheus:v3.13.7
     container_name: prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -178,6 +180,8 @@ services:
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
+    dns:
+      - 127.0.0.1   # no internet names, like the agent and the dashboard (threat-engine still resolves)
     networks:
       - backend    # to scrape the threat-engine
       - frontend   # so Docker can publish its port (blocked from the internet by egress-firewall.sh)
