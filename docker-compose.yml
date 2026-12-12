@@ -101,8 +101,6 @@ services:
     environment:
       AGENT_TOKEN: ${AGENT_TOKEN:-}
       INCLUDE_INTERNAL: ${INCLUDE_INTERNAL:-true}
-      # secret shared with the optional intel container (empty = /api/intel/* disabled)
-      INTEL_TOKEN: ${INTEL_TOKEN:-}
     volumes:
       # honeypot.db (the SQLite database) + received_events.jsonl (the journal) -> kept after a rebuild
       - engine-data:/data
@@ -158,49 +156,6 @@ services:
     cpus: 0.5
     pids_limit: 64
     # at most 3 x 10MB of logs (here only the dashboard's HTTP requests)
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  # Threat-intel lookups (optional): reputation lists, DShield, FCrDNS, and AbuseIPDB / GreyNoise / OTX /
-  # URLhaus / VirusTotal when their keys are in .env. It has a profile -> it starts only when asked:
-  #   docker compose --profile intel up -d --build
-  # Needs INTEL_TOKEN in .env. The threat-engine still has no internet: intel asks it what to look up
-  # and sends the answers back (intel/intel_service.py, threat-engine/intel.py).
-  intel:
-    profiles: [intel]
-    build: ./intel
-    container_name: intel
-    environment:
-      ENGINE_URL: http://threat-engine:8000
-      INTEL_TOKEN: ${INTEL_TOKEN:-}
-      INTEL_USER_AGENT: ${INTEL_USER_AGENT:-honeypot-intel/1.0}
-      ABUSEIPDB_KEY: ${ABUSEIPDB_KEY:-}
-      ABUSEIPDB_REPORT: ${ABUSEIPDB_REPORT:-false}
-      GREYNOISE_KEY: ${GREYNOISE_KEY:-}
-      OTX_KEY: ${OTX_KEY:-}
-      URLHAUS_KEY: ${URLHAUS_KEY:-}
-      VT_KEY: ${VT_KEY:-}
-      VT_SUBMIT: ${VT_SUBMIT:-false}
-    volumes:
-      - intel-data:/data   # cache of answers: a restart costs no API quota
-    networks:
-      - backend        # to reach the threat-engine
-      - intel-egress   # the only network with a way out to the internet
-    depends_on:
-      - threat-engine
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
-    # the reputation lists stay in RAM (~100k networks)
-    mem_limit: 192m
-    memswap_limit: 192m
-    cpus: 0.5
-    pids_limit: 32
     logging:
       driver: json-file
       options:
@@ -274,12 +229,8 @@ networks:
   frontend:   # only the dashboard, so you can open it in a browser (127.0.0.1:8050)
     driver_opts:
       com.docker.network.bridge.name: br-frontend   # the same, for the dashboard
-  intel-egress:   # only the optional intel container: its way out to the threat-intel APIs
-    driver_opts:
-      com.docker.network.bridge.name: br-intel
 
 volumes:
   agent-data:
   engine-data:
-  intel-data:
   prometheus-data:

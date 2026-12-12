@@ -29,7 +29,7 @@ from blocklist import MIN_SCORE
 from classification import known_scanner
 from incidents import incidents
 from reports import compare_nodes, downloads_by_kind, markdown_report
-from intel import IntelStore, public_ip
+from reputation import Reputation
 from journey import LEVELS, assess, from_summaries, load_weights
 
 RECENT_ALERTS = 500   # cate alerte vede dashboard-ul (cele mai noi)
@@ -56,7 +56,8 @@ class Engine:
         # de la pornire, pentru /metrics (metrics.py); se schimba doar sub self.lock
         self.counters = {"batches": 0, "received": 0, "accepted": 0, "duplicates": 0, "rejected": 0,
                          "alerts": 0, "save_errors": 0, "last_batch": 0}
-        self.intel = IntelStore()            # raspunsurile containerului intel/ (doar in RAM)
+        self.reputation = Reputation(on_change=self.lists_changed)   # liste offline (reputation.py)
+        self.reputation.load()
         self.weights = load_weights()        # tabelul hibrid al parcursului (journey.py); None = fara tabel
 
     def visible(self, item):
@@ -170,7 +171,7 @@ class Engine:
         alerts = [alert_view(alert, event)
                   for alert, event in self.storage.recent_alerts(self.recent_limit, self.include_internal, ip)]
         return attacker_profile(ip, summaries, alerts, self.storage.ip_totals(self.include_internal, ip),
-                                intel=self.intel.get("ip", ip), weights=self.weights)
+                                reputation=self.reputation.check(ip), weights=self.weights)
 
     def journeys(self):
         """Parcursul fiecarui IP care a dat comenzi, din ultimele MAX_SESSIONS sesiuni; cele mai grave primele."""
@@ -216,40 +217,19 @@ class Engine:
 
     def blocklist(self):
         """[(ip, scor adunat)] pentru IP-urile de blocat, din TOATE alertele (nu doar ultimele 500).
-        Fara scanerele de cercetare cunoscute (classification.py): ele nu ataca, doar numara."""
+        Fara scanerele de cercetare cunoscute (classification.py, reputation.py): ele nu ataca, doar numara."""
+        self.reputation.refresh()
+
         def compute():
             scores = self.storage.ip_scores(self.include_internal, MIN_SCORE)
             return [(ip, score) for ip, score in scores
-                    if known_scanner(ip) is None and self.intel.benign_actor(ip) is None]
+                    if known_scanner(ip) is None and self.reputation.actor(ip) is None]
         return self.cached("blocklist", compute, self.cache_seconds)
 
-    def intel_pending(self, limit):
-        """Ce sa caute intel/: IP-urile din blocklist si din ultimele alerte (doar cele de pe internet),
-        apoi adresele de descarcare. Pentru fiecare IP: regulile lui si daca e de blocat (pentru raportarea
-        optionala la AbuseIPDB). Cele cautate in ultimele 24 de ore nu mai apar (intel.INTEL_TTL)."""
-        blocklist = [ip for ip, _ in self.blocklist()]   # cele mai periculoase primele
-        blocked = set(blocklist)
-        rules = {}
-        for alert in self.alerts()[1]:
-            rules.setdefault(alert.get("source_ip"), set()).add(alert.get("rule"))
-        candidates = []
-        for ip in blocklist + list(rules):
-            if public_ip(ip or ""):
-                candidates.append({"kind": "ip", "value": ip, "block": ip in blocked,
-                                   "rules": sorted(rule for rule in rules.get(ip, ()) if rule)})
-        for summary in self.summaries():
-            for url in summary.get("downloads", []):
-                candidates.append({"kind": "url", "value": url})
-        return self.intel.pending(candidates, limit=limit)
-
-    def intel_results(self, results):
-        """Raspunsurile de la intel/ -> (primite, refuzate). Schimba blocklist-ul (scanerele confirmate ies)."""
-        accepted, refused = self.intel.merge(results)
-        if accepted:
-            with self.cache_lock:
-                self.cache.pop("blocklist", None)
-                self.cache.pop("report", None)
-        return accepted, refused
+    def lists_changed(self):
+        with self.cache_lock:
+            self.cache.pop("blocklist", None)
+            self.cache.pop("report", None)
 
     def rule_counts(self):
         """De cate ori a dat alerta fiecare regula, din TOATE alertele (pentru ATT&CK Navigator)."""

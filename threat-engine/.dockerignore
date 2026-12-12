@@ -10,6 +10,8 @@
 *.db-shm
 *.db.old-*
 blocklist.txt
+# reputation lists (reputation.py): on the server they live on the volume, in /data/lists
+lists/
 
 # generated Python files / virtual environments
 __pycache__/

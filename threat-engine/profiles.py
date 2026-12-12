@@ -6,7 +6,6 @@ from sessions import STAGES
 from scoring import score_to_severity, worst_session, SESSION_DAYS
 from recommendations import recommend
 from tags import password_tags
-from intel import intel_summary
 from journey import assess, from_summaries
 
 # Un scaner oportunist trece la urmatorul IP; un IP care dispare luni intregi si apoi revine
@@ -27,7 +26,7 @@ def longest_pause(timestamps):
     return max(after - before for before, after in zip(times, times[1:]))
 
 
-def attacker_profile(ip, summaries, alerts, totals, now=None, intel=None, weights=None):
+def attacker_profile(ip, summaries, alerts, totals, now=None, reputation=None, weights=None):
     """Fisa unui atacator. None daca nu stim nimic despre IP.
 
     summaries = sesiunile lui; alerts = ultimele lui alerte (ore, protocoale, tara);
@@ -35,7 +34,7 @@ def attacker_profile(ip, summaries, alerts, totals, now=None, intel=None, weight
     mare si regulile. Asa scorul si cea mai grava severitate nu se pierd cand IP-ul are peste 500
     de alerte (un login reusit, CRITICAL, urmat de 500 de porturi scanate nu mai arata LOW).
     Scorul pe sesiune (scoring.py) se face din alerts, adica doar din ultimele lui alerte.
-    intel = ce stiu sursele externe despre IP (IntelStore.get), daca ruleaza containerul intel/.
+    reputation = ce spun listele offline despre IP (Reputation.check), sau None.
     weights = tabelul hibrid (journey.load_weights) pentru parcurs."""
     if not summaries and not alerts:
         return None
@@ -99,8 +98,7 @@ def attacker_profile(ip, summaries, alerts, totals, now=None, intel=None, weight
     pause = longest_pause(seen_at)
     if pause is not None and pause >= LONG_PAUSE:
         add_unique(tags, "returned_after_pause")
-    found = intel_summary(intel)
-    classification, actor = classify(ip, totals["max_score"], tags, found["benign_actor"] if found else None)
+    classification, actor = classify(ip, totals["max_score"], tags, reputation["actor"] if reputation else None)
     since = (now or datetime.now(timezone.utc)) - timedelta(days=SESSION_DAYS)
     session_points, session_id = worst_session(alerts, since)
     journey_commands, journey_downloads = from_summaries(summaries)
@@ -130,7 +128,7 @@ def attacker_profile(ip, summaries, alerts, totals, now=None, intel=None, weight
         "session_score": session_points,
         "session_severity": score_to_severity(session_points),
         "worst_session_id": session_id,
-        "intel": found,   # liste de reputatie, AbuseIPDB, GreyNoise... (intel.py); None fara intel/
+        "reputation": reputation,   # in ce liste e, din cele copiate pe server (reputation.py); None fara liste
         # ce a vrut sa obtina (journey.py), in umbra: None daca n-a dat nicio comanda
         "journey": assess(journey_commands, journey_downloads, weights) if journey_commands else None,
     }

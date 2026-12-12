@@ -16,8 +16,6 @@
 #     docker compose exec -T threat-engine python -c "import urllib.request as u;
 #       print(u.urlopen('http://localhost:8000/api/report').read().decode())" > raport-$(date +%F).md
 #   GET /metrics               metrici pentru Prometheus (metrics.py)
-#   GET /api/intel/pending     ce sa caute containerul intel/ (cu INTEL_TOKEN; fara el, dezactivat)
-#   POST /api/intel/results    raspunsurile lui intel/ (cu INTEL_TOKEN), tinute doar in RAM (intel.py)
 # Pagina web (dashboard-ul) e separata, in dashboard/ - ea cere datele de aici.
 #
 # Toata logica e in engine.py (aceeasi si pentru main.py); aici e doar HTTP.
@@ -40,7 +38,7 @@ from attack_techniques import navigator_layer
 from geo import geo_available, asn_available, GEOIP_DB
 from metrics import metrics_text
 from sessions import kill_chain_funnel
-from texts import present_stages, present_funnel, present_campaign, present_family, present_incident, present_journey
+from texts import terminal_safe, present_stages, present_funnel, present_campaign, present_family, present_incident, present_journey
 from journey import summarize
 
 app = Flask(__name__)
@@ -51,9 +49,6 @@ DB_FILE = os.environ.get("DB_FILE", os.path.join(BASE_DIR, "honeypot.db"))
 EVENTS_FILE = os.environ.get("EVENTS_FILE", os.path.join(BASE_DIR, "received_events.jsonl"))
 REJECTED_FILE = os.environ.get("REJECTED_FILE", os.path.join(BASE_DIR, "rejected_events.jsonl"))
 AGENT_TOKEN = os.environ.get("AGENT_TOKEN", "")
-# Secretul containerului intel/ (alt secret decat al agentului: agentul e expus atacatorilor).
-# Gol = /api/intel/* nu exista (404).
-INTEL_TOKEN = os.environ.get("INTEL_TOKEN", "")
 PORT = int(os.environ.get("PORT", "8000"))
 INCLUDE_INTERNAL = os.environ.get("INCLUDE_INTERNAL", "true").lower() == "true"
 
@@ -71,20 +66,6 @@ def token_is_valid(header):
     expected = f"Bearer {AGENT_TOKEN}"
     received = header or ""
     return hmac.compare_digest(received.encode(), expected.encode())
-
-
-def bearer_matches(header, secret):
-    """Headerul e exact 'Bearer <secret>' (comparat in timp constant)."""
-    return hmac.compare_digest((header or "").encode(), f"Bearer {secret}".encode())
-
-
-def intel_refused():
-    """Raspunsul de eroare pentru /api/intel/*, sau None daca cererea e permisa."""
-    if INTEL_TOKEN == "":
-        return jsonify(error="intel dezactivat (INTEL_TOKEN gol)"), 404
-    if not bearer_matches(request.headers.get("Authorization"), INTEL_TOKEN):
-        return jsonify(error="token gresit"), 401
-    return None
 
 
 def get_start(summary):
@@ -108,7 +89,8 @@ def receive_events():
         return jsonify(error="nu pot salva evenimentele, retrimite mai tarziu"), 503
 
     for alert in result["new_alerts"]:
-        print(f"[REALTIME-ALERT][{alert['severity']}] {alert.get('source_ip', '?')} -> {alert['alert_reason']}")
+        print(f"[REALTIME-ALERT][{alert['severity']}] {alert.get('source_ip', '?')} -> "
+              f"{terminal_safe(alert['alert_reason'])}")
     extra = ""
     if result["duplicates"]:
         extra += f", {result['duplicates']} duplicate"
@@ -137,6 +119,7 @@ def get_stats():
     data = engine.stats_dict()
     data["geoip"] = geo_available()
     data["asn"] = asn_available()
+    data["reputation"] = engine.reputation.status()
     return jsonify(data), 200
 
 
@@ -210,27 +193,6 @@ def get_downloads():
 @app.get("/api/report")
 def get_report():
     return Response(engine.report() + "\n", mimetype="text/markdown; charset=utf-8")
-
-
-@app.get("/api/intel/pending")
-def get_intel_pending():
-    refused = intel_refused()
-    if refused:
-        return refused
-    limit = max(1, min(request.args.get("limit", default=100, type=int), 500))
-    return jsonify(items=engine.intel_pending(limit)), 200
-
-
-@app.post("/api/intel/results")
-def post_intel_results():
-    refused = intel_refused()
-    if refused:
-        return refused
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict) or not isinstance(body.get("results"), list):
-        return jsonify(error='body-ul trebuie sa fie {"results": [...]}'), 400
-    accepted, rejected = engine.intel_results(body["results"])
-    return jsonify(accepted=accepted, rejected=rejected), 200
 
 
 @app.get("/metrics")

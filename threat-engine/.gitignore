@@ -9,3 +9,5 @@
 blocklist.txt
 # baza GeoIP de la MaxMind: licenta nu ne lasa s-o publicam
 *.mmdb
+# listele de reputatie descarcate (reputation.py): date de la terti, stau doar pe server
+lists/

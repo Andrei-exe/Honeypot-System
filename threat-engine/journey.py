@@ -39,9 +39,10 @@ RULE_MOVES = {
 
 IP = r"\d{1,3}(?:\.\d{1,3}){3}"
 LOG_DAEMONS = r"(?:syslogd|klogd|rsyslogd|auditd)"
-# semne care nu depind de numele programului: wget ascuns cu tr, minerul redenumit, reverse shell prin telnet
+# semne care nu depind de numele programului: wget ascuns cu tr, minerul redenumit, reverse shell prin telnet.
+# command_counts din fise are comenzile cu litere mici (filters.same_spacing): HISTSIZE vine si ca histsize.
 GENERIC_MOVES = [
-    ("get", re.compile(rf"(?:https?|ftp|tftp)://|(?<!/)\b{IP}(?::\d+)?/\S+")),
+    ("get", re.compile(rf"(?i:https?|ftp|tftp)://|(?<!/)\b{IP}(?::\d+)?/\S+")),
     # loader-ul Mirai scrie binarul cu echo: incepe cu antetul ELF
     ("get", re.compile(r"\\x7f\\x45\\x4c\\x46|\x7fELF", re.IGNORECASE)),
     ("run", re.compile(r"(?:^|[;&|(]\s*|nohup\s+)(?:\./|/tmp/|/var/tmp/|/dev/shm/)\S+|"
@@ -51,7 +52,7 @@ GENERIC_MOVES = [
                         r"|~?/?(?:root/)?\.(?:ssh|profile|bashrc))")),
     # $(...) sau `...` in locul numelui programului ascunde ce ruleaza; "for p in `cat ...`" nu
     ("hide", re.compile(rf"(?:^|[;&|]\s*)(?:\$\(|`)|\b(?:killall|pkill|kill)\b[^;|&]*\b{LOG_DAEMONS}\b"
-                        r"|/dev/null\s+\S*history|history\S*\s+/dev/null|\bHIST(?:SIZE|FILESIZE)=0|\bunset\s+HISTFILE"
+                        r"|/dev/null\s+\S*history|history\S*\s+/dev/null|(?i:\bHIST(?:SIZE|FILESIZE)=0|\bunset\s+HISTFILE)"
                         r"|\b(?:kworker|kswapd\d*|ksoftirqd|kthreadd)\b")),
     ("cpu", re.compile(r"\s-o\s+\S+:\d{2,5}\b.*\s-u\s|--cpu|stratum")),
     ("control", re.compile(rf"\b{IP}\s+\d{{2,5}}\s*\|\s*/?(?:bin/)?(?:sh|bash)|/inet/tcp/")),

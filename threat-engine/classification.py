@@ -67,7 +67,7 @@ def known_scanner(ip):
 def classify(ip, max_score, tags=(), verified_actor=None):
     """(clasificare, cine e) pentru un IP: ('benign', 'censys'), ('malicious', None), ('unknown', None).
     max_score = cea mai grava alerta a lui; tags = etichetele sesiunilor lui (tags.py);
-    verified_actor = scanerul confirmat de intel/ (FCrDNS: shodan.io, GreyNoise "benign"), vezi intel.py."""
+    verified_actor = scanerul din listele offline (scanner-<nume>.txt sau ASN-ul lui), vezi reputation.py."""
     actor = known_scanner(ip) or verified_actor
     if actor:
         return "benign", actor

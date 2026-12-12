@@ -311,6 +311,32 @@ set `GEOIP_DB` to its path.
 
 **Never commit the `.mmdb` file** — it is licensed and large. Keep it in `.gitignore`.
 
+## Reputation lists (optional, offline)
+
+The server never connects out, so the engine does not look IPs up online. Instead, you
+download IP lists on your own PC into `threat-engine/lists/` and copy them onto the server; the
+engine reads them from `/data/lists` (without Docker: from `threat-engine/lists/`) and re-reads them
+by itself when they change (it checks once a minute).
+
+- One file = one list: `<name>.txt`, `.netset`, `.ipset` or `.list`. Each line holds an IP,
+  a network (`1.2.3.0/24`) or a range (`1.2.3.4-1.2.3.9`). Anything after `#` or `;` is a comment.
+  Good sources: FireHOL `firehol_level1.netset` / `firehol_level2.netset`, blocklist.de `all.txt`
+  (rename it to `blocklist_de.txt`).
+- `scanner-<name>.txt` = the IPs of a research scanner (for example `scanner-shodan.txt`).
+  Those IPs show up as `benign` and stay out of the blocklist.
+- With `GeoLite2-ASN.mmdb`, networks registered to Censys, Shadowserver or ONYPHE are also `benign`.
+
+Copy them in (the container can stay running):
+
+```bash
+docker compose cp ./threat-engine/lists/. threat-engine:/data/lists/
+# to drop a list (the files belong to root, the engine itself can only read them):
+docker compose exec -u root threat-engine rm /data/lists/firehol_level2.netset
+```
+
+The attacker's page (`/api/attackers/<ip>`) gets a `reputation` field: which lists the IP is in.
+`/api/stats` shows how many lists were loaded. Keep the lists out of git (`threat-engine/lists/` is ignored).
+
 ## Repository layout
 
 ```

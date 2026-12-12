@@ -27,10 +27,12 @@ USER app
 # EVENTS_FILE = the journal: every event exactly as received, the database can be rebuilt from it.
 # REJECTED_FILE = events that failed validation (kept with the reason, not dropped).
 # SESSIONS_FILE is used by main.py (offline analysis).
+# LISTS_DIR = the reputation lists you copy in yourself (reputation.py; the engine never downloads them).
 ENV DB_FILE=/data/honeypot.db \
     EVENTS_FILE=/data/received_events.jsonl \
     REJECTED_FILE=/data/rejected_events.jsonl \
     SESSIONS_FILE=/data/sessions.json \
+    LISTS_DIR=/data/lists \
     PORT=8000
 
 EXPOSE 8000

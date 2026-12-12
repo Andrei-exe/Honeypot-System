@@ -7,6 +7,16 @@
 # Regula: un cod odata salvat nu se mai redenumeste. Un text se poate schimba oricand.
 
 UNKNOWN = "necunoscut"
+LOG_TEXT = 300   # cate caractere din textul atacatorului intra intr-o linie de log
+
+
+def terminal_safe(text, limit=LOG_TEXT):
+    """Text de la atacator, bun de pus in log: doar ASCII afisabil, restul scris ca \\x1b / \\u202e.
+    ESC schimba titlul sau culorile terminalului care citeste `docker logs`, \\r rescrie linia, bidi si
+    literele care seamana intre ele pacalesc ochiul; o consola Windows (cp1252) s-ar opri cu eroare. Scurtat la limit."""
+    text = str(text)
+    safe = "".join(ch if " " <= ch <= "~" else ch.encode("unicode_escape").decode("ascii") for ch in text[:limit])
+    return safe + "..." if len(text) > limit else safe
 
 # --- motivele alertelor (filters.py) ----------------------------------------
 

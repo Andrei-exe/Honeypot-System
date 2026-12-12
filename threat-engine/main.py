@@ -13,7 +13,7 @@ from storage import SqliteStorage
 from sessions import kill_chain_funnel
 from blocklist import format_blocklist
 from attack_techniques import navigator_layer
-from texts import STAGE_LABELS, present_stages, present_campaign, present_family
+from texts import terminal_safe, STAGE_LABELS, present_stages, present_campaign, present_family
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_FILE = os.path.join(BASE_DIR, "filtered_alerts.json")
@@ -65,7 +65,7 @@ def main():
 
     for alert in alerts:
         proto = (alert.get("protocol") or "UNKNOWN").upper()
-        print(f"[ALERT][{alert['severity']:<8}] {alert.get('source_ip', '?'):<15} | Proto: {proto:<6} -> {alert['alert_reason']}")
+        print(f"[ALERT][{alert['severity']:<8}] {alert.get('source_ip', '?'):<15} | Proto: {proto:<6} -> {terminal_safe(alert['alert_reason'])}")
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     try:
@@ -104,7 +104,8 @@ def main():
         top_ips = ", ".join(f"{item['ip']} ({item['count']})" for item in stats["top_ips"][:5])
         print(f"top 5 IP-uri atacante      : {top_ips}")
     if stats["top_credentials"]:
-        top_creds = ", ".join(f"{item['credentials']} ({item['count']}x)" for item in stats["top_credentials"][:5])
+        top_creds = ", ".join(f"{terminal_safe(item['credentials'], 80)} ({item['count']}x)"
+                              for item in stats["top_credentials"][:5])
         print(f"top 5 credentiale incercate: {top_creds}")
     if summaries:
         print(f"\npalnia kill chain ({len(summaries)} sesiuni):")
@@ -119,7 +120,7 @@ def main():
         for i, campaign in enumerate(campaigns, start=1):
             print(f"  #{i}: {campaign['size']} IP-uri | {', '.join(campaign['reasons'])}")
             if campaign["servers"]:
-                print(f"      servere: {', '.join(campaign['servers'])}")
+                print(f"      servere: {terminal_safe(', '.join(campaign['servers']))}")
 
     families = [present_family(f) for f in engine.families()]
     if families:
