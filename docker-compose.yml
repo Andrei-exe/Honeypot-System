@@ -164,7 +164,7 @@ services:
 
   # Prometheus (optional) scraping the threat-engine's /metrics. Profile -> only when asked:
   #   docker compose --profile monitoring up -d
-  # Only on 127.0.0.1 (on a VPS: through the SSH tunnel). Config: deploy/prometheus.yml.
+  # Only on 127.0.0.1 (on a VPS: through the SSH tunnel). Config: prometheus/prometheus.yml.
   prometheus:
     profiles: [monitoring]
     # 3.13 = the current LTS line, supported until 2027-07-31 (3.5 is end of life since 2026-07-31).
@@ -178,7 +178,7 @@ services:
     ports:
       - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
-      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     dns:
       - 127.0.0.1   # no internet names, like the agent and the dashboard (threat-engine still resolves)
