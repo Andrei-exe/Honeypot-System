@@ -1724,7 +1724,7 @@ def test_journey_in_profile_and_engine():
     import tune_thresholds
     from journey import summarize
     from texts import JOURNEY_TYPE_LABELS
-    start = datetime(2026, 11, 17, 10, 0, tzinfo=timezone.utc)
+    start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
     root = {"username": "root", "password": "root", "success": True}
     bot, curious, quiet = "203.0.113.7", "198.51.100.50", "192.0.2.9"
     events = [full(ip=bot, when=start, credentials=root),
