@@ -202,28 +202,31 @@ func newSessionID() string {
 	return hex.EncodeToString(b)
 }
 
-// runShellLine logs the line as command_exec and runs it in the fake shell (Telnet and SSH), writing
-// its output to out and its errors to errs (lines end in \n). An empty line isn't logged, but the shell
-// still counts it ($LINENO). The attacker's binaries it ran follow as file_download (sha256, path).
-// Returns the exit code ($?) and whether the shell ended.
+// runShellLine runs the line in the fake shell (Telnet and SSH), writing its output to out and its
+// errors to errs (lines end in \n), then logs it as command_exec. Its extracted_url is the URL wget,
+// tftp or ftpget really tried (a loop's "bins/arm"), else the one in the text. The attacker's binaries
+// it ran follow as file_download (sha256, path). An empty line isn't logged, but the shell still
+// counts it ($LINENO). Returns the exit code ($?) and whether the shell ended.
 func runShellLine(sh *vfs.Shell, line string, out, errs io.Writer,
 	newEvent func(string) models.HoneypotEvent, shipper *shipper.Shipper) (int, bool) {
 
 	line = strings.TrimSpace(line)
 	if line != "" {
-		// log the whole line exactly as sent (including ; && |)
-		event := newEvent("command_exec")
-		event.PayloadDetails = &models.PayloadDetails{
-			Command:      line,
-			ExtractedURL: downloadURL(line),
-		}
-		shipper.EmitEvent(event)
+		// deferred: sent after the line ran, and also if it panicked (the session's recover comes after)
+		defer func() {
+			url := sh.TakeURL()
+			if url == "" {
+				url = downloadURL(line)
+			}
+			event := newEvent("command_exec") // the whole line exactly as sent (including ; && |)
+			event.PayloadDetails = &models.PayloadDetails{Command: line, ExtractedURL: url}
+			shipper.EmitEvent(event)
+			for _, binary := range sh.TakeBinaries() {
+				event := newEvent("file_download")
+				event.PayloadDetails = &models.PayloadDetails{SHA256: binary.SHA256, FileName: binary.Name}
+				shipper.EmitEvent(event)
+			}
+		}()
 	}
-	code, exit := sh.RunTo(line, out, errs)
-	for _, binary := range sh.TakeBinaries() {
-		event := newEvent("file_download")
-		event.PayloadDetails = &models.PayloadDetails{SHA256: binary.SHA256, FileName: binary.Name}
-		shipper.EmitEvent(event)
-	}
-	return code, exit
+	return sh.RunTo(line, out, errs)
 }

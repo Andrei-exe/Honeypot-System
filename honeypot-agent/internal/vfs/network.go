@@ -38,6 +38,7 @@ func (s *Shell) wget(args []string) (string, int, bool) {
 
 	// parse_url: "http://" or "ftp://" (no https in this build), or no scheme at all = http
 	url, host, port := urls[0], urls[0], 80
+	fetched := "http://" + url
 	if scheme, rest, ok := strings.Cut(url, "://"); ok {
 		switch scheme {
 		case "http":
@@ -46,13 +47,16 @@ func (s *Shell) wget(args []string) (string, int, bool) {
 		default:
 			return "wget: not an http or ftp url: " + url + "\n", 1, false
 		}
-		host = rest
+		host, fetched = rest, url
 	}
 	if end := strings.IndexAny(host, "/?#"); end >= 0 {
 		host = host[:end]
 	}
 	if at := strings.LastIndexByte(host, '@'); at >= 0 {
 		host = host[at+1:] // user:password@
+	}
+	if host != "" { // ("wget $IP/x" with $IP empty: no URL to report)
+		s.noteURL(fetched)
 	}
 	dotted, ip, v6, complaint := s.address(host, port)
 	if complaint != "" {
@@ -91,11 +95,15 @@ func (s *Shell) tftp(args []string) (string, int, bool) {
 	if (opts['r'] == nil && opts['l'] == nil) || len(rest) == 0 {
 		return usage("tftp")
 	}
-	port := 69
+	port, hostPort := 69, rest[0]
 	if len(rest) > 1 {
 		if n, err := strconv.ParseUint(rest[1], 10, 16); err == nil {
 			port = int(n) // not a number: tftp keeps 69 (bb_lookup_port)
 		}
+		hostPort += ":" + rest[1]
+	}
+	if get && rest[0] != "" {
+		s.noteURL("tftp://" + hostPort + "/" + strings.TrimPrefix(remote, "/"))
 	}
 	_, ip, v6, complaint := s.address(rest[0], port)
 	if complaint != "" {
@@ -129,9 +137,15 @@ func (s *Shell) ftpget(args []string) (string, int, bool) {
 	if len(rest) < 2 || len(rest) > 3 {
 		return usage("ftpget")
 	}
-	port := 21
+	port, hostPort := 21, rest[0]
 	if n, err := strconv.ParseUint(lastValue(opts['P']), 10, 16); err == nil {
 		port = int(n)
+	}
+	if p := lastValue(opts['P']); p != "" {
+		hostPort += ":" + p
+	}
+	if rest[0] != "" {
+		s.noteURL("ftp://" + hostPort + "/" + strings.TrimPrefix(rest[len(rest)-1], "/"))
 	}
 	dotted, ip, v6, complaint := s.address(rest[0], port)
 	if complaint != "" {
@@ -142,6 +156,21 @@ func (s *Shell) ftpget(args []string) (string, int, bool) {
 		out = "Connecting to " + rest[0] + " (" + dotted + ")\n"
 	}
 	return out + cantConnect("ftpget", ip, v6), 1, false
+}
+
+// noteURL keeps the first URL a download tool tried in this line: with the line's variables already
+// expanded, so a loop gives "http://h/bins/arm", not the "bins/$a" typed. The services log it.
+func (s *Shell) noteURL(url string) {
+	if s.triedURL == "" {
+		s.triedURL = url
+	}
+}
+
+// TakeURL returns the first URL wget, tftp -g or ftpget tried since the last call ("" = none).
+func (s *Shell) TakeURL() string {
+	url := s.triedURL
+	s.triedURL = ""
+	return url
 }
 
 // lastValue is the value of an option given last ("" = not given).

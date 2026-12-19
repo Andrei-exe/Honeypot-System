@@ -34,6 +34,7 @@ type Shell struct {
 	// save(): a subshell's ./x counts too, like its files
 	binaries   []Binary
 	binarySeen map[Binary]bool
+	triedURL   string          // the first URL a download tool tried since TakeURL (network.go); not in save() either
 	dirs       map[string]bool // directories created by the attacker (mkdir)
 
 	mtimes map[string]time.Time // when the attacker created or touched a path (the date in ls -l)
