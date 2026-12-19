@@ -425,13 +425,16 @@ func unescape(s string) (text string, stop bool) {
 		}
 		switch s[i] {
 		case 'x':
-			// \x6b -> two hex digits after x -> one byte
-			if i+2 < len(s) {
-				if b, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
-					out.WriteByte(byte(b))
-					i += 2
-					continue
-				}
+			// \x6b, \x4 -> the 1-2 hex digits after x make one byte; none -> "\x" stays as text
+			j := i + 1
+			for j < len(s) && j < i+3 && isHexDigit(s[j]) {
+				j++
+			}
+			if j > i+1 {
+				b, _ := strconv.ParseUint(s[i+1:j], 16, 8)
+				out.WriteByte(byte(b))
+				i = j - 1
+				continue
 			}
 			out.WriteString(`\x`)
 		case 'c':

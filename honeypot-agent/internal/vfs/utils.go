@@ -50,6 +50,9 @@ func printfFormat(format string, args []string) (string, string) {
 		for i := 0; i < len(format) && out.Len() < maxSize; i++ {
 			c := format[i]
 			if c == '\\' && i+1 < len(format) { // \n, \x41 (1-2 hex digits), \101 (1-3 octal digits)
+				if format[i+1] == 'c' { // \c in the format ends the whole printf
+					return out.String(), errMsg
+				}
 				j := i + 2
 				switch octal := func(b byte) bool { return b >= '0' && b <= '7' }; {
 				case format[i+1] == 'x':

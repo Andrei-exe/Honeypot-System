@@ -375,6 +375,7 @@ func TestApplets(t *testing.T) {
 		{`printf '\777|\1234|\0101|\400|\n'; echo -e '\777|\1234|\0101|\400|\00|\08'`, "?7|S4|\b1| 0|\n?7|S4|A| 0|\x00|\x008\n", 0},
 		{`printf '%b|' '\0101\101\777\e\a\f\v\x41\q\"'; echo -e '\e\a\f\v\b|'`, "AA?7\x1b\a\f\vA\\q\\\"|\x1b\a\f\v\b|\n", 0},
 		{`echo -e 'ab\cde' x; printf '%b|' 'x\cy' z; echo next`, "abxnext\n", 0},
+		{`echo -ne 'a\x4b\x4\x4g\xg\x|'; printf '%b|' '\x4\x4g\x' '\xA\x'; printf '\x4|%%\c%s' x; echo next`, "aK\x04\x04g\\xg\\x|\x04\x04g\\x|\n\\x|\x04|%next\n", 0},
 		{`printf '%d|\n' 18446744073709551615; echo $?; printf '%i|%u|%o|%x\n' -9223372036854775808 -1 -1 -2; printf '%d|\n' -9223372036854775809; echo $?`, "sh: invalid number '18446744073709551615'\n0|\n1\n-9223372036854775808|18446744073709551615|1777777777777777777777|fffffffffffffffe\nsh: invalid number '-9223372036854775809'\n0|\n1\n", 0},
 		{`test -f /etc/passwd && echo f; [ -d /etc ] && echo d; [ -e /nope ] || echo noe; [ 1 -eq 1 ] && echo eq; [ a = b ] || echo ne; [ -z "" ] && echo z; [ -n x ] && echo n; [ ! -f /etc ] && echo notf`, "f\nd\nnoe\neq\nne\nz\nn\nnotf\n", 0},
 		{`[ 1 -lt 2 -a 3 -gt 2 ] && echo and; [ a != a -o 1 -le 1 ] && echo or; [[ x == x ]] && echo dbl; [ 1 -eq x ]; echo $?; [ 1 ; echo $?; test; echo $?; [ abc ]; echo $?`, "and\nor\ndbl\nsh: x: bad number\n2\nsh: missing ]\n2\n1\n0\n", 0},
