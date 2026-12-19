@@ -120,15 +120,21 @@ func (s *Shell) appletName(name string) string {
 
 // inPath reports whether a command name is found in a directory of $PATH ("unset PATH; ls" = not found).
 func (s *Shell) inPath(name string) bool {
+	return s.findInPath(name) != ""
+}
+
+// findInPath is the file a command name runs: the first in $PATH's directories ("" = none).
+func (s *Shell) findInPath(name string) string {
 	for _, dir := range strings.Split(s.vars["PATH"], ":") {
 		if dir == "" {
 			dir = "."
 		}
-		if _, ok := s.readFile(resolve(s.cwd, dir+"/"+name)); ok {
-			return true
+		p := resolve(s.cwd, dir+"/"+name)
+		if _, ok := s.readFile(p); ok {
+			return p
 		}
 	}
-	return false
+	return ""
 }
 
 // builtins are ash's own commands that we answer: found whatever $PATH says.

@@ -194,7 +194,8 @@ func (s *Shell) applet(name string, args []string, input string) (string, int, b
 
 	// a program in PATH that isn't an applet (dropbear, vsftpd, lighttpd) "runs" silently too
 	if !strings.Contains(name, "/") {
-		if s.inPath(name) {
+		if p := s.findInPath(name); p != "" {
+			s.ranBinary(p) // the attacker's own, put in $PATH
 			return "", 0, false
 		}
 		return s.errorf("", name+": not found"), 127, false
@@ -218,6 +219,7 @@ func (s *Shell) applet(name string, args []string, input string) (string, int, b
 	case strings.HasPrefix(content, "#!"):
 		return s.errorf("", name+": not found"), 127, false // its interpreter (#!/bin/bash) doesn't exist
 	}
+	s.ranBinary(p)      // hashed for the services (file_download)
 	s.stopJob()         // in a job ("./xmrig &"): it runs for ever
 	return "", 0, false // a program the attacker wrote: it "runs" silently (malware goes to the background)
 }

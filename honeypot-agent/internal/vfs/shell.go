@@ -29,7 +29,12 @@ const shellPID = "517"
 type Shell struct {
 	cwd   string            // current directory
 	files map[string]string // files created by the attacker (echo > x, touch, cp)
-	dirs  map[string]bool   // directories created by the attacker (mkdir)
+
+	// the attacker's programs that ran (binaries.go): those not taken yet, and all reported. Not in
+	// save(): a subshell's ./x counts too, like its files
+	binaries   []Binary
+	binarySeen map[Binary]bool
+	dirs       map[string]bool // directories created by the attacker (mkdir)
 
 	mtimes map[string]time.Time // when the attacker created or touched a path (the date in ls -l)
 
