@@ -204,7 +204,8 @@ func newSessionID() string {
 
 // runShellLine logs the line as command_exec and runs it in the fake shell (Telnet and SSH), writing
 // its output to out and its errors to errs (lines end in \n). An empty line isn't logged, but the shell
-// still counts it ($LINENO). Returns the exit code ($?) and whether the shell ended.
+// still counts it ($LINENO). The attacker's binaries it ran follow as file_download (sha256, path).
+// Returns the exit code ($?) and whether the shell ended.
 func runShellLine(sh *vfs.Shell, line string, out, errs io.Writer,
 	newEvent func(string) models.HoneypotEvent, shipper *shipper.Shipper) (int, bool) {
 
@@ -218,5 +219,11 @@ func runShellLine(sh *vfs.Shell, line string, out, errs io.Writer,
 		}
 		shipper.EmitEvent(event)
 	}
-	return sh.RunTo(line, out, errs)
+	code, exit := sh.RunTo(line, out, errs)
+	for _, binary := range sh.TakeBinaries() {
+		event := newEvent("file_download")
+		event.PayloadDetails = &models.PayloadDetails{SHA256: binary.SHA256, FileName: binary.Name}
+		shipper.EmitEvent(event)
+	}
+	return code, exit
 }

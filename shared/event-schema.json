@@ -35,7 +35,9 @@
         "http_method": { "type": "string" },
         "http_path": { "type": "string" },
         "http_user_agent": { "type": "string" },
-        "raw_data": { "type": "string" }
+        "raw_data": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "file_name": { "type": "string" }
       }
     }
   }

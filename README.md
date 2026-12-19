@@ -27,6 +27,7 @@ flowchart LR
   - After login, attackers get a fake shell with an in-memory filesystem, a Go port of BusyBox's `ash`: variables and expansions, redirections, pipes, `if` / `for` / `while` / `case`, functions, commands typed over several lines, here-documents (`cat > x.sh <<EOF`), background jobs (`&`), and the text tools bots use (`grep`, `sed`, `awk`, `wc`, `cut`...). It passes the checks Mirai-style bots run, so they go on to reveal their malware URL. Nothing is ever executed or downloaded.
   - The router looks the same from every angle: `ps` matches `/proc/<pid>`, `free`, `df` and `uptime` match `/proc`, `/proc/sys` accepts changes with the checks of the Linux 4.14 kernel, and `ls` prints colored columns on a terminal but one name per line into a pipe.
   - `wget`, `tftp` and `ftpget` print what BusyBox prints, then fail as if the router's way out were blocked. The URL is logged in `extracted_url`.
+  - Programs a bot writes through the shell itself and then runs, like the dropper Mirai's echo-loader types byte by byte (`echo -ne '\x7f\x45\x4c\x46...' > .d`, then `./.d`), are logged as a `file_download` with their SHA-256 and path, ready to look up on VirusTotal or MalwareBazaar. The file is only hashed, never run, and no container needs Internet access for it.
   - The filesystem holds decoy secrets (honeytokens): the Wi-Fi password in `/etc/hostapd.conf` and the PPPoE account in `/etc/ppp/chap-secrets`. They exist nowhere else, so a later login with one of them proves the sender had read them, even from another IP.
   - All of this was compared byte for byte with the real programs: over 400 shell lines and SSH sessions with BusyBox 1.30.1, about 280 FTP commands with vsftpd 3.0.3.
   - A tarpit on two ports where the router has no real service but bots knock anyway: 2323 (the second Telnet port Mirai scans) and 7547 (TR-069, attacked by Mirai variants). Each connection is logged as a `port_scan` with the first kilobyte the client sent (non-printable bytes escaped as `\xNN`, any download URL extracted), then held: one byte every 10 seconds, of the router's Telnet banner (2323) or of an HTTP reply whose headers never end (7547), never a login prompt, for up to 10 minutes. A `session_end` records how long it was held. Mirai's scanner only gives up on a connection after 30 seconds without a byte. The tarpit has its own limits (100 connections, 3 per IP), so it never takes the real services' places, and the real services never stall like this.
@@ -385,9 +386,3 @@ shared/           event-schema.json (event contract) and sample data
 prometheus/       optional Prometheus configuration (monitoring profile)
 deploy/           server setup: egress firewall script and its systemd unit
 ```
-
-## Roadmap
-
-- Multiple sensors: node IDs and ports from the environment.
-- Malware sample collection with SHA-256 hashing.
-- Deployment on a public server.

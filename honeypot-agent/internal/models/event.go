@@ -35,6 +35,9 @@ type PayloadDetails struct {
 	HTTPPath      string `json:"http_path,omitempty"`
 	HTTPUserAgent string `json:"http_user_agent,omitempty"`
 	RawData       string `json:"raw_data,omitempty"`
+	// file_download: a binary the attacker wrote in the shell and ran (its path there, lowercase hex)
+	SHA256   string `json:"sha256,omitempty"`
+	FileName string `json:"file_name,omitempty"`
 }
 
 // timestampLayout is RFC3339 with milliseconds.

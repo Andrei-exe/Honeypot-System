@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -94,11 +95,15 @@ func parseEvents(t *testing.T, jsonl string) []models.HoneypotEvent {
 
 // eventSchema is the part of shared/event-schema.json the tests check.
 type eventSchema struct {
-	Required   []string `json:"required"`
-	Properties map[string]struct {
-		Enum       []string       `json:"enum"`       // allowed values (event_type, protocol)
-		Properties map[string]any `json:"properties"` // sub-fields (credentials, payload_details)
-	} `json:"properties"`
+	Required   []string               `json:"required"`
+	Properties map[string]schemaField `json:"properties"`
+}
+
+// schemaField is one field of the schema: a struct can hold a map of its own type (sub-fields).
+type schemaField struct {
+	Enum       []string               `json:"enum"`       // allowed values (event_type, protocol)
+	Pattern    string                 `json:"pattern"`    // a regexp the text must match (event_id, sha256)
+	Properties map[string]schemaField `json:"properties"` // sub-fields (credentials, payload_details)
 }
 
 func loadSchema(t *testing.T) eventSchema {
@@ -131,13 +136,24 @@ func checkSchema(t *testing.T, schema eventSchema, event map[string]any) {
 		if text, isText := value.(string); isText && len(field.Enum) > 0 && !slices.Contains(field.Enum, text) {
 			t.Errorf("%s = %q is not allowed by event-schema.json (allowed: %v)", name, text, field.Enum)
 		}
+		checkPattern(t, name, field, value)
 		if object, isObject := value.(map[string]any); isObject {
-			for sub := range object {
-				if _, ok := field.Properties[sub]; !ok {
+			for sub, subValue := range object {
+				subField, ok := field.Properties[sub]
+				if !ok {
 					t.Errorf("field %s.%s is not in event-schema.json", name, sub)
 				}
+				checkPattern(t, name+"."+sub, subField, subValue)
 			}
 		}
+	}
+}
+
+// checkPattern fails the test if a text field doesn't match the schema's "pattern".
+func checkPattern(t *testing.T, name string, field schemaField, value any) {
+	t.Helper()
+	if text, isText := value.(string); isText && field.Pattern != "" && !regexp.MustCompile(field.Pattern).MatchString(text) {
+		t.Errorf("%s = %q doesn't match %s from event-schema.json", name, text, field.Pattern)
 	}
 }
 
