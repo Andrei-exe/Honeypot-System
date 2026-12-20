@@ -252,6 +252,22 @@ It brings the server to the repository's latest version in one go, then runs `de
 
 It never touches the volumes (the SSH host key, the database), `.env` or the reputation lists. The exit code is the check's: 1 if something is wrong.
 
+## Backups
+
+```bash
+sudo sh deploy/backup.sh
+```
+
+It writes `honeypot-backups/honeypot-backup-<date>.tar.gz` next to the repository (outside it, so it can never end up in git), while the honeypot keeps running. Inside:
+
+- `honeypot.db`: a consistent copy of the database, taken with SQLite's backup API while the threat engine keeps writing, as a single file any SQLite viewer opens;
+- `received_events.jsonl`: the journal, from which the database can be rebuilt (copied after the database, so it holds at least every event in it);
+- `rejected_events.jsonl`, if there is one, and `report.md`, the threat engine's report.
+
+The SSH host key, the reputation lists and Prometheus's data are left out. The archive holds attackers' IP addresses and the passwords they tried, so only the repository's owner can read it. Copy it to your own computer with `scp -P 52222 user@server:honeypot-backups/<file> .` (the command is printed at the end), and delete old archives once they are no longer needed. Nothing is backed up automatically: take one before a demo and before any risky change.
+
+The journal alone is enough to rebuild the whole database with `rebuild_db.py` (see [Useful commands](#useful-commands)).
+
 ## Development without Docker
 
 Stop the matching containers first, otherwise the ports clash.
@@ -413,5 +429,5 @@ threat-engine/    Python: event API, detection rules, offline analysis
 dashboard/        Python: web dashboard
 shared/           event-schema.json (event contract) and sample data
 prometheus/       optional Prometheus configuration (monitoring profile)
-deploy/           server setup: host firewall script and its systemd unit, health check, update script
+deploy/           server setup: host firewall script and its systemd unit, health check, update and backup scripts
 ```
