@@ -220,9 +220,20 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    ```
 
    Check that they are active: `sudo iptables -S DOCKER-USER | grep br-honeynet` should print eight rules (two for outbound connections, six for the ports). Blocked outbound attempts show up in `sudo journalctl -k | grep honeypot-egress`. How many connection attempts each port's limit dropped: the first column of `sudo iptables -v -n -L DOCKER-USER`; the IPs over the limit in the last 10 seconds: `sudo cat /proc/net/ipt_hashlimit/honeypot-22` (one file per port). To turn the rules off: `sudo systemctl stop honeypot-firewall`. To change a value in the script, stop the service first (so the old rules are removed), then install the new script and start it again.
-6. Open the dashboard through an SSH tunnel: `ssh -p 52222 -L 8050:127.0.0.1:8050 user@server`, then browse to <http://127.0.0.1:8050>. With Prometheus, add `-L 9090:127.0.0.1:9090` to the same command.
+6. Check the whole setup: `sudo sh deploy/check.sh`. It prints one line per check (`OK`, `WARN` or `FAIL`) and exits with code 1 if anything failed:
+   - the containers run, have not restarted or run out of memory, and run the images built last;
+   - the agent's six ports are open to everyone, while the dashboard (and Prometheus) listen only on `127.0.0.1`;
+   - the server's real SSH is no longer on port 22;
+   - the firewall rules are in place; how many connection attempts each port's limit dropped, and a warning if a container ever tried to connect out;
+   - `AGENT_TOKEN` and `PUBLIC_IP` are set the way the agent actually runs;
+   - when the last event reached the database (a warning after an hour without one), and a failure if the agent sees attacks that never reach the database;
+   - events the agent's shipper lost, sessions that crashed, and how often the connection limits were hit, in the last 24 hours;
+   - the size of the database and the journal, and the free disk space (a failure under 2 GB).
 
-Docker's published ports bypass firewalls such as `ufw`, so keep the dashboard on `127.0.0.1`. The firewall rules work alongside `ufw`; after enabling or reloading `ufw`, run the check from step 5 again. The rules cover IPv4 only, so leave IPv6 disabled on the Docker networks (the default).
+   Run it again after every change on the server.
+7. Open the dashboard through an SSH tunnel: `ssh -p 52222 -L 8050:127.0.0.1:8050 user@server`, then browse to <http://127.0.0.1:8050>. With Prometheus, add `-L 9090:127.0.0.1:9090` to the same command.
+
+Docker's published ports bypass firewalls such as `ufw`, so keep the dashboard on `127.0.0.1`. The firewall rules work alongside `ufw`; after enabling or reloading `ufw`, run `sudo sh deploy/check.sh` again. The rules cover IPv4 only, so leave IPv6 disabled on the Docker networks (the default).
 
 ## Development without Docker
 
@@ -385,5 +396,5 @@ threat-engine/    Python: event API, detection rules, offline analysis
 dashboard/        Python: web dashboard
 shared/           event-schema.json (event contract) and sample data
 prometheus/       optional Prometheus configuration (monitoring profile)
-deploy/           server setup: host firewall script and its systemd unit
+deploy/           server setup: host firewall script and its systemd unit, health check script
 ```
