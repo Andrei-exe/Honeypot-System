@@ -112,7 +112,7 @@ func downloadURL(line string) string {
 	}
 	commands := strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(";&|\n()`", r) })
 	for _, command := range commands {
-		words := strings.Fields(command)
+		words := withoutRedirections(strings.Fields(command))
 		for i := range words {
 			words[i] = strings.Trim(words[i], `'"`)
 		}
@@ -126,6 +126,28 @@ func downloadURL(line string) string {
 		}
 	}
 	return ""
+}
+
+// withoutRedirections drops the redirections from a command's words, like ash: "2>/dev/null" and
+// "> f" (the operator, then its target) aren't arguments; digits right before the operator are its
+// descriptor only if they are all of the word ("a2>f" = the word a2). "2>&1" arrives cut at & as "2>".
+func withoutRedirections(words []string) []string {
+	var kept []string
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		at := strings.IndexAny(w, "<>")
+		if at < 0 {
+			kept = append(kept, w)
+			continue
+		}
+		if strings.Trim(w[:at], "0123456789") != "" {
+			kept = append(kept, w[:at]) // "1.2.3.4/x>/tmp/o": the word before the operator
+		}
+		if strings.TrimLeft(w[at:], "<>&|") == "" {
+			i++ // a bare operator ("2>", ">>"): the next word is its target
+		}
+	}
+	return kept
 }
 
 // commandURL is the URL a download command without "scheme://" would fetch ("" = none). The options
