@@ -1,4 +1,4 @@
-# Applies the egress-firewall.sh rules every time Docker starts (so also after a reboot).
+# Applies the firewall.sh rules every time Docker starts (so also after a reboot).
 # Install steps: README, "Deploying to a server".
 [Unit]
 Description=Honeypot: block new outbound connections from exposed containers
@@ -10,8 +10,8 @@ PartOf=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/honeypot-egress-firewall
-ExecStop=/usr/local/sbin/honeypot-egress-firewall remove
+ExecStart=/usr/local/sbin/honeypot-firewall
+ExecStop=/usr/local/sbin/honeypot-firewall remove
 
 [Install]
 WantedBy=multi-user.target

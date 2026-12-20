@@ -45,7 +45,7 @@ services:
     extra_hosts:
       # host.docker.internal = your PC, on Linux too (Docker Desktop has it anyway).
       # Only needed to send events to a receiver.py running directly on the PC (see .env.example).
-      # With deploy/egress-firewall.sh active (on a server) it does NOT work: the host is blocked on purpose.
+      # With deploy/firewall.sh active (on a server) it does NOT work: the host is blocked on purpose.
       - "host.docker.internal:host-gateway"
     # A DNS server that does not exist -> the agent cannot resolve internet names (otherwise DNS would
     # be a hidden way out that the firewall rules don't catch: Docker sends the queries on the host's
@@ -184,7 +184,7 @@ services:
       - 127.0.0.1   # no internet names, like the agent and the dashboard (threat-engine still resolves)
     networks:
       - backend    # to scrape the threat-engine
-      - frontend   # so Docker can publish its port (blocked from the internet by egress-firewall.sh)
+      - frontend   # so Docker can publish its port (blocked from the internet by deploy/firewall.sh)
     depends_on:
       - threat-engine
     restart: unless-stopped
@@ -225,7 +225,7 @@ networks:
   honeynet:   # in front: only the agent, with the ports for attackers
     driver_opts:
       # A fixed name for the virtual switch on the host (otherwise Docker picks a random one, br-3f551af689e8).
-      # The rules in deploy/egress-firewall.sh are tied to it: no NEW connection leaves the containers
+      # The rules in deploy/firewall.sh are tied to it: no NEW connection leaves the containers
       # here for the internet or the host (the replies to attackers still go out).
       com.docker.network.bridge.name: br-honeynet
   backend:    # behind: agent -> threat-engine <- dashboard

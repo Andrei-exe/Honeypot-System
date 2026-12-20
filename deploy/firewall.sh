@@ -3,8 +3,8 @@
 # They still answer whoever connects to them, but can't reach the internet, other networks or the host.
 # A healthy honeypot never connects out, so every attempt is logged as "honeypot-egress:".
 
-# Usage (on the server, as root, after Docker starts; safe to rerun): sh egress-firewall.sh [remove]
-# The rules are gone after a reboot; the honeypot-egress.service systemd unit puts them back.
+# Usage (on the server, as root, after Docker starts; safe to rerun): sh firewall.sh [remove]
+# The rules are gone after a reboot; the honeypot-firewall.service systemd unit puts them back.
 set -eu
 
 BRIDGES="br-honeynet br-frontend"   # names fixed in docker-compose.yml (driver_opts)
@@ -47,7 +47,7 @@ for br in $BRIDGES; do
 done
 
 if [ "$ACTION" = remove ]; then
-	echo "egress-firewall: rules removed"
+	echo "firewall: rules removed"
 else
-	echo "egress-firewall: rules active for $BRIDGES"
+	echo "firewall: rules active for $BRIDGES"
 fi
