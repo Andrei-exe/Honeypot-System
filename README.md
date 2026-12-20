@@ -200,7 +200,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
 
 ## Deploying to a server
 
-1. Move the server's real SSH daemon to another port, for example 52222.
+1. Move the server's real SSH daemon to another port, for example 52222, and keep the current session open until a new one works on that port. On Ubuntu 22.10 and later, systemd listens on the SSH port itself, so restarting `ssh` is not enough: put `Port 52222` in `/etc/ssh/sshd_config.d/port.conf`, then run `sudo systemctl daemon-reload && sudo systemctl restart ssh.socket`. `ss -ltn` must no longer show port 22.
 2. Install Docker: `curl -fsSL https://get.docker.com | sh`.
 3. Clone the repository and create `.env` with:
    - a long `AGENT_TOKEN`;
@@ -219,7 +219,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    sudo systemctl enable --now honeypot-firewall
    ```
 
-   Check that they are active: `sudo iptables -S DOCKER-USER | grep br-honeynet` should print eight rules (two for outbound connections, six for the ports). Blocked outbound attempts show up in `sudo journalctl -k | grep honeypot-egress`. How many connection attempts each port's limit dropped: the first column of `sudo iptables -v -n -L DOCKER-USER`; the IPs over the limit in the last 10 seconds: `sudo cat /proc/net/ipt_hashlimit/honeypot-22` (one file per port). To turn the rules off: `sudo systemctl stop honeypot-firewall`. To change a value in the script, stop the service first (so the old rules are removed), then install the new script and start it again.
+   Check that they are active: `sudo iptables -S DOCKER-USER | grep br-honeynet` should print eight rules (two for outbound connections, six for the ports). Blocked outbound attempts show up in `sudo journalctl -k | grep honeypot-egress`. How many connection attempts each port's limit dropped: the first column of `sudo iptables -v -n -L DOCKER-USER`; the IPs over the limit in the last 10 seconds: `sudo cat /proc/net/ipt_hashlimit/honeypot-22` (one file per port). To turn the rules off: `sudo systemctl stop honeypot-firewall`. To change a value in the script, stop the service first (so the old rules are removed), then install the new script and start it again; `deploy/update.sh` does this by itself.
 6. Check the whole setup: `sudo sh deploy/check.sh`. It prints one line per check (`OK`, `WARN` or `FAIL`) and exits with code 1 if anything failed:
    - the containers run, have not restarted or run out of memory, and run the images built last;
    - the agent's six ports are open to everyone, while the dashboard (and Prometheus) listen only on `127.0.0.1`;
@@ -234,6 +234,23 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
 7. Open the dashboard through an SSH tunnel: `ssh -p 52222 -L 8050:127.0.0.1:8050 user@server`, then browse to <http://127.0.0.1:8050>. With Prometheus, add `-L 9090:127.0.0.1:9090` to the same command.
 
 Docker's published ports bypass firewalls such as `ufw`, so keep the dashboard on `127.0.0.1`. The firewall rules work alongside `ufw`; after enabling or reloading `ufw`, run `sudo sh deploy/check.sh` again. The rules cover IPv4 only, so leave IPv6 disabled on the Docker networks (the default).
+
+## Updating the server
+
+```bash
+sudo sh deploy/update.sh
+```
+
+It brings the server to the repository's latest version in one go, then runs `deploy/check.sh`:
+
+1. `git pull` (as the repository's owner) and the list of new commits. It stops without changing anything if the pull fails, for example because a file was edited by hand on the server. If `deploy/update.sh` itself changed, the new version takes over at once.
+2. Rebuilds the three images from scratch (`docker compose build --pull --no-cache`), even without new commits, so the latest Go, Python and base image security patches always get in. This takes a few minutes. Every image must come out new; if one does not, the build did not take the code, and the script stops before touching the containers.
+3. Recreates the containers (`docker compose up -d`). The attackers' open sessions are cut for a few seconds.
+4. Reinstalls the firewall if `deploy/firewall.sh` or its unit changed: the service is stopped first, so the old rules are removed by the old script.
+5. Restarts Prometheus if `prometheus/prometheus.yml` changed (it reads its configuration only when it starts).
+6. Shows the changes to `.env.example`, if any, in case `.env` needs a new setting, and deletes the old images and the build cache.
+
+It never touches the volumes (the SSH host key, the database), `.env` or the reputation lists. The exit code is the check's: 1 if something is wrong.
 
 ## Development without Docker
 
@@ -396,5 +413,5 @@ threat-engine/    Python: event API, detection rules, offline analysis
 dashboard/        Python: web dashboard
 shared/           event-schema.json (event contract) and sample data
 prometheus/       optional Prometheus configuration (monitoring profile)
-deploy/           server setup: host firewall script and its systemd unit, health check script
+deploy/           server setup: host firewall script and its systemd unit, health check, update script
 ```
