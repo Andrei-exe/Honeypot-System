@@ -170,6 +170,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
 - **The dashboard** (and Prometheus, if enabled) has no authentication, so it is only ever bound to `127.0.0.1`.
 - **Built-in limits:**
   - connections per service and per IP, with the tarpit's own smaller limits (100, and 3 per IP) counted apart;
+  - on a server, a firewall rule in front of the agent (`deploy/firewall.sh`): past 20 new connections per second from one IP on a public port (with bursts of up to 40), further connection attempts are dropped silently, so the attacker's own system waits 1, 2, 4 seconds before retrying and the agent never sees the flood;
   - timeouts copied from the real servers, which sending a byte now and then cannot stretch: 60 seconds for the whole Telnet login (BusyBox), 300 seconds from connecting to logging in over SSH (Dropbear), 5 seconds for an idle HTTP keep-alive connection and 100 requests per connection (lighttpd), plus 60 seconds for each shell command line;
   - limits on line length and number of commands;
   - size limits copied from the real servers: 8 KB of HTTP request headers (lighttpd), 9000 bytes for an SSH command and 100 bytes for an SSH username or password (Dropbear). No single request can turn into a huge event;
@@ -209,7 +210,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    - `TARPIT_TELNET_PORT=2323` (`TARPIT_TR069_PORT` stays `7547`);
    - optionally `COMPOSE_PROFILES=monitoring`, to run Prometheus too (see [Monitoring](#monitoring-optional)).
 4. Run `docker compose up -d --build`.
-5. Block outbound connections from the containers. The rules are applied now and again after every reboot or Docker restart:
+5. Install the firewall rules: they block outbound connections from the containers and limit each IP to 20 new connections per second on each public port (bursts of up to 40). The rules are applied now and again after every reboot or Docker restart:
 
    ```bash
    sudo install -m 755 deploy/firewall.sh /usr/local/sbin/honeypot-firewall
@@ -218,10 +219,10 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    sudo systemctl enable --now honeypot-firewall
    ```
 
-   Check that they are active: `sudo iptables -S DOCKER-USER | grep br-honeynet` should print two rules. Blocked attempts show up in `sudo journalctl -k | grep honeypot-egress`. To turn them off: `sudo systemctl stop honeypot-firewall`.
+   Check that they are active: `sudo iptables -S DOCKER-USER | grep br-honeynet` should print eight rules (two for outbound connections, six for the ports). Blocked outbound attempts show up in `sudo journalctl -k | grep honeypot-egress`. How many connection attempts each port's limit dropped: the first column of `sudo iptables -v -n -L DOCKER-USER`; the IPs over the limit in the last 10 seconds: `sudo cat /proc/net/ipt_hashlimit/honeypot-22` (one file per port). To turn the rules off: `sudo systemctl stop honeypot-firewall`. To change a value in the script, stop the service first (so the old rules are removed), then install the new script and start it again.
 6. Open the dashboard through an SSH tunnel: `ssh -p 52222 -L 8050:127.0.0.1:8050 user@server`, then browse to <http://127.0.0.1:8050>. With Prometheus, add `-L 9090:127.0.0.1:9090` to the same command.
 
-Docker's published ports bypass firewalls such as `ufw`, so keep the dashboard on `127.0.0.1`. The egress rules work alongside `ufw`; after enabling or reloading `ufw`, run the check from step 5 again. The rules cover IPv4 only, so leave IPv6 disabled on the Docker networks (the default).
+Docker's published ports bypass firewalls such as `ufw`, so keep the dashboard on `127.0.0.1`. The firewall rules work alongside `ufw`; after enabling or reloading `ufw`, run the check from step 5 again. The rules cover IPv4 only, so leave IPv6 disabled on the Docker networks (the default).
 
 ## Development without Docker
 
