@@ -79,6 +79,7 @@ _SECRET = re.compile(r"\((" + "|".join(re.escape(k) for k in SECRET_LABELS) + r"
 PREFIXES = (
     ("incercare de descarcare: ", "download attempt: "),
     ("descarcare fisier suspect: ", "suspicious file download: "),
+    ("binar rulat: ", "binary ran: "),
     ("login REUSIT cu ", "successful login with "),
     ("login pe cont critic: ", "login on a privileged account: "),
     ("probe pe portul ", "probe on port "),

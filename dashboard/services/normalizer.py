@@ -56,6 +56,10 @@ def normalize_alert(alert, index=0):
     http_method = payload.get("http_method") or ""
     user_agent = payload.get("http_user_agent") or ""
     extracted_url = payload.get("extracted_url") or ""
+    sha256 = str(payload.get("sha256") or "").strip().lower()
+    if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
+        sha256 = ""
+    file_name = str(payload.get("file_name") or "")[:512]
 
     has_creds = bool(creds.get("username") or creds.get("password"))
     combined_text = " ".join([reason, command, raw_data, http_path, extracted_url])
@@ -67,6 +71,8 @@ def normalize_alert(alert, index=0):
         tags.append("AUTH_OK")
     if extracted_url:
         tags.append("PAYLOAD_URL")
+    if sha256:
+        tags.append("MALWARE_HASH")
 
     technique = alert.get("technique")
     tactic = TECHNIQUE_TACTIC.get(technique, "Unmapped") if technique else None
@@ -108,6 +114,8 @@ def normalize_alert(alert, index=0):
             "http_path": http_path,
             "http_user_agent": user_agent,
             "raw_data": raw_data,
+            "sha256": sha256,
+            "file_name": file_name,
         },
     }
 

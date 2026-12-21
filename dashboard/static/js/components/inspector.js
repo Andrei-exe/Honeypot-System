@@ -119,6 +119,17 @@ function ipLink(ip) {
 
 /* ---------- Alert ---------- */
 
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+/* SHA-256 of a binary the attacker ran. Links open in the browser only;
+   the server never contacts VirusTotal / MalwareBazaar. */
+function hashLinks(sha) {
+  if (!sha || !SHA256_RE.test(sha)) return "—";
+  return `<span class="mono" style="word-break:break-all">${escapeHtml(sha)}</span><br>`
+    + `<a href="https://www.virustotal.com/gui/file/${sha}" target="_blank" rel="noopener noreferrer">VirusTotal</a>`
+    + ` · <a href="https://bazaar.abuse.ch/sample/${sha}/" target="_blank" rel="noopener noreferrer">MalwareBazaar</a>`;
+}
+
 function alertBody(al, tab) {
   const pd = al.payload_details || {};
   if (tab === "raw") return rawTab(al);
@@ -131,6 +142,8 @@ function alertBody(al, tab) {
         ["HTTP request", pd.http_path ? `<span class="mono">${escapeHtml(`${pd.http_method || ""} ${pd.http_path}`)}</span>` : "—"],
         ["User agent", escapeHtml(pd.http_user_agent || "—")],
         ["Download URL", pd.extracted_url ? `<span class="mono">${escapeHtml(pd.extracted_url)}</span>` : "—"],
+        ["File", pd.file_name ? `<span class="mono">${escapeHtml(pd.file_name)}</span>` : "—"],
+        ["SHA-256", hashLinks(pd.sha256)],
       ])}
       <div class="section-title">Raw data</div>
       <pre class="code-block">${escapeHtml(pd.raw_data || "(nothing captured)")}</pre>
