@@ -1,15 +1,20 @@
 import sys
 """Internal API blueprint (/api/v1/*) that aggregates and normalizes all threat-engine endpoints."""
 
+import ipaddress
+import traceback
 from collections import Counter, defaultdict
 
 from flask import Blueprint, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 from config import DEFAULT_SESSIONS_LIMIT, TECHNIQUE_TACTIC
 from services.copilot import answer_query
 from services.engine_client import EngineError, engine_client
+from services.overview_insights import build_insights, latest_replay_session
 from services.exporters import build_iptables_script, build_ufw_script, extract_ips_from_plain_blocklist
-from services.translate import translate_campaign, translate_family, translate_family_record
+from services.journeys import translate_journey, translate_journeys
+from services.translate import translate_campaign, translate_family, translate_family_record, translate_recommendation
 from services.normalizer import (
     build_ip_family_map,
     build_timeline_buckets,
@@ -20,6 +25,15 @@ from services.normalizer import (
 )
 
 api_bp = Blueprint("api_bp", __name__)
+
+
+@api_bp.errorhandler(Exception)
+def _unexpected_error(exc):
+    """Last resort for data the views did not expect (a broken engine reply): JSON, no traceback to the client."""
+    if isinstance(exc, HTTPException):
+        return exc
+    traceback.print_exc(file=sys.stderr)
+    return jsonify(error="unexpected data from threat-engine"), 502
 
 
 def _bypass():
@@ -38,6 +52,46 @@ def _safe_get_families(bypass=False):
     except EngineError as exc:
         print(f"[dashboard] optional /api/families failed ({exc.status_code}): {exc}", file=sys.stderr, flush=True)
         return {}
+
+
+def _safe_get_journeys(bypass=False):
+    """Optional engine /api/journeys (what each IP was after), in English. [] when the engine lacks it."""
+    try:
+        return translate_journeys(engine_client._request("/api/journeys?limit=500", bypass_cache=bypass))
+    except EngineError as exc:
+        print(f"[dashboard] optional /api/journeys failed ({exc.status_code}): {exc}", file=sys.stderr, flush=True)
+        return []
+
+
+# Why an IP is on the blocklist, in plain English (first match wins, most serious first)
+BLOCK_REASONS = (
+    ("decoy", "Used a decoy secret"),
+    ("mirai", "Mirai-style bot"),
+    ("miner", "Crypto-miner"),
+    ("malware", "Fetched malware"),
+    ("login", "Logged in"),
+    ("guess", "Guessed passwords"),
+    ("web", "Attacked the website"),
+    ("other", "Other suspicious activity"),
+)
+
+
+def _block_reason(tags, event_types):
+    if "HONEYTOKEN" in tags:
+        return "decoy"
+    if "MIRAI" in tags:
+        return "mirai"
+    if "CRYPTOMINER" in tags:
+        return "miner"
+    if tags & {"PAYLOAD_URL", "MALWARE_HASH", "MALWARE_FETCH"} or "file_download" in event_types:
+        return "malware"
+    if "AUTH_OK" in tags:
+        return "login"
+    if "login_attempt" in event_types:
+        return "guess"
+    if "WEB" in tags or "http_request" in event_types:
+        return "web"
+    return "other"
 
 
 def _load_normalized_alerts(bypass=False):
@@ -132,6 +186,24 @@ def v1_health():
         return _error_response(exc)
 
 
+def _overview_insights(alerts, raw_sessions):
+    """Overview charts and cards (services/overview_insights.py). Broken data degrades to None, never a 500."""
+    try:
+        sessions = [s for s in (raw_sessions if isinstance(raw_sessions, list) else []) if isinstance(s, dict)]
+        insights = build_insights(alerts, sessions)
+        latest = latest_replay_session(sessions)
+        if latest is not None:
+            sid = latest.get("session_id")
+            related = [a for a in alerts if sid and a.get("session_id") == sid]
+            insights["latest_replay"] = normalize_session(latest, {}, {sid: related} if sid else {})
+        else:
+            insights["latest_replay"] = None
+        return insights
+    except Exception:  # noqa: BLE001 - the rest of the overview must still load
+        traceback.print_exc(file=sys.stderr)
+        return None
+
+
 @api_bp.get("/api/v1/overview")
 def v1_overview():
     bypass = _bypass()
@@ -150,9 +222,11 @@ def v1_overview():
     mirai_hits = sum(1 for a in alerts if "MIRAI" in a.get("tags", []))
     miner_hits = sum(1 for a in alerts if "CRYPTOMINER" in a.get("tags", []))
     auth_ok_hits = sum(1 for a in alerts if "AUTH_OK" in a.get("tags", []))
+    insights = _overview_insights(alerts, raw_sessions)
 
     return jsonify(
         stats=stats,
+        insights=insights,
         total_alerts=total_alerts,
         recent_alerts=alerts[:60],
         timeline=timeline,
@@ -269,7 +343,7 @@ def v1_attackers_index():
         rec = ensure_ip(ip)
         rec["alerts"] = max(rec["alerts"], 1)
         rec["protocols"].add(al.get("protocol", "UNKNOWN"))
-        rec["score"] += al.get("score", 0)
+        rec["score"] += al.get("score") or 0
         if al.get("severity_rank", 0) > rec["max_severity_rank"]:
             rec["max_severity_rank"] = al["severity_rank"]
             rec["max_severity"] = al["severity"]
@@ -296,9 +370,13 @@ def v1_attackers_index():
         if ts > rec["last_seen"]:
             rec["last_seen"] = ts
 
+    journeys = {j["ip"]: j for j in _safe_get_journeys(bypass=bypass)}
     rows = []
     for rec in table.values():
         rec["protocols"] = sorted(rec["protocols"])
+        geo = rec["geo"] if isinstance(rec["geo"], dict) else {}
+        rec["country"] = geo.get("country") if isinstance(geo.get("country"), str) else ""
+        rec["journey"] = journeys.get(rec["ip"])
         rows.append(rec)
 
     rows.sort(key=lambda r: (r["max_severity_rank"], r["score"], r["alerts"]), reverse=True)
@@ -311,6 +389,11 @@ def v1_attackers_index():
 
 @api_bp.get("/api/v1/attackers/<path:ip>")
 def v1_attacker_detail(ip):
+    ip = ip.strip()
+    try:
+        ipaddress.ip_address(ip)   # no "../", "?" or other junk is ever forwarded to the engine
+    except ValueError:
+        return jsonify(error="invalid IP address"), 400
     bypass = _bypass()
     try:
         profile = engine_client.get_attacker(ip, bypass_cache=bypass)
@@ -348,6 +431,20 @@ def v1_attacker_detail(ip):
                 seen_pairs.add(pair)
                 credentials_seen.append({"username": pair[0], "password": pair[1], "success": pair[2]})
 
+    if isinstance(profile, dict):
+        # the engine writes these in Romanian; the dashboard shows English
+        profile = dict(profile)
+        profile["recommendations"] = [
+            translate_recommendation(r) for r in (profile.get("recommendations") or []) if isinstance(r, str)
+        ]
+        code = profile.get("classification")
+        if code in ("benign", "malicious", "unknown"):
+            profile["classification_label"] = code
+        if isinstance(profile.get("journey"), dict):
+            j = translate_journey({**profile["journey"], "ip": ip})
+            if j:
+                profile["journey"] = {**profile["journey"], **{k: j[k] for k in ("type_label", "move_labels", "also_labels")}}
+
     return jsonify(
         profile=profile,
         families=[translate_family(label) for label in ip_fam_map.get(ip, [])],
@@ -358,6 +455,18 @@ def v1_attacker_detail(ip):
         timeline=build_timeline_buckets(ip_alerts, bucket_count=24),
         telemetry=engine_client.telemetry(),
     ), 200
+
+
+@api_bp.get("/api/v1/journeys")
+def v1_journeys():
+    """What each attacker IP was after (engine /api/journeys), in plain English. Optional upstream."""
+    try:
+        rows = translate_journeys(engine_client._request("/api/journeys?limit=500", bypass_cache=_bypass()))
+    except EngineError as exc:
+        if exc.status_code != 404:
+            return _error_response(exc)
+        rows = []   # an older engine without journeys: nothing to show, not an error
+    return jsonify(total=len(rows), journeys=rows, telemetry=engine_client.telemetry()), 200
 
 
 @api_bp.get("/api/v1/campaigns")
@@ -411,11 +520,16 @@ def v1_killchain():
         "Persistence",
         "Defense Evasion",
         "Discovery",
+        "Lateral Movement",
+        "Collection",
         "Command & Control",
+        "Impact",
         "Other",
     ]
+    # any tactic added to config.py later still shows up instead of vanishing
+    tactic_order[-1:-1] = [t for t in tactics if t not in tactic_order]
     matrix = [
-        {"tactic": t, "techniques": sorted(tactics[t], key=lambda x: x["score"], reverse=True)}
+        {"tactic": t, "techniques": sorted(tactics[t], key=lambda x: x["score"] or 0, reverse=True)}
         for t in tactic_order
         if tactics.get(t)
     ]
@@ -469,9 +583,67 @@ def v1_defense():
         for text, cnt in rec_counter.most_common(25)
     ]
 
+    # one row per blocked IP: worst severity, total score, why it is on the list
+    per_ip = {}
+    ip_set = set(ips)
+    for al in alerts:
+        ip = al.get("source_ip")
+        if ip not in ip_set:
+            continue
+        row = per_ip.setdefault(ip, {"tags": set(), "events": set(), "protocols": set(), "score": 0, "alerts": 0,
+                                     "rank": -1, "severity": "NONE", "top": None, "last_seen": "", "country": ""})
+        row["tags"].update(t for t in (al.get("tags") or []) if isinstance(t, str))
+        row["events"].add(al.get("event_type") or "")
+        row["protocols"].add(al.get("protocol") or "UNKNOWN")
+        score = al.get("score") if isinstance(al.get("score"), (int, float)) else 0
+        row["score"] += score
+        row["alerts"] += 1
+        rank = al.get("severity_rank") if isinstance(al.get("severity_rank"), int) else 0
+        if rank > row["rank"] or (rank == row["rank"] and score > (row["top"] or {}).get("score", 0)):
+            row["rank"], row["severity"], row["top"] = rank, al.get("severity") or "NONE", al
+        ts = al.get("timestamp") or ""
+        if isinstance(ts, str) and ts > row["last_seen"]:
+            row["last_seen"] = ts
+        geo = al.get("geo") if isinstance(al.get("geo"), dict) else {}
+        if not row["country"] and isinstance(geo.get("country"), str):
+            row["country"] = geo["country"]
+
+    reason_text = dict(BLOCK_REASONS)
+    blocked = []
+    for ip in ips:
+        row = per_ip.get(ip)
+        if not row:
+            blocked.append({"ip": ip, "severity": "NONE", "severity_rank": 0, "score": 0, "alerts": 0,
+                            "reason_code": "other", "reason": reason_text["other"], "detail": "",
+                            "protocols": [], "last_seen": "", "country": ""})
+            continue
+        code = _block_reason(row["tags"], row["events"])
+        blocked.append({
+            "ip": ip,
+            "severity": row["severity"],
+            "severity_rank": max(0, row["rank"]),
+            "score": row["score"],
+            "alerts": row["alerts"],
+            "reason_code": code,
+            "reason": reason_text[code],
+            "detail": str((row["top"] or {}).get("alert_reason") or "")[:200],
+            "protocols": sorted(row["protocols"]),
+            "last_seen": row["last_seen"],
+            "country": row["country"],
+        })
+    blocked.sort(key=lambda r: (r["severity_rank"], r["score"]), reverse=True)
+    reason_counts = Counter(r["reason_code"] for r in blocked)
+    by_reason = [{"code": code, "label": label, "count": reason_counts[code]}
+                 for code, label in BLOCK_REASONS if reason_counts[code]]
+    sev_counts = Counter(r["severity"] for r in blocked)
+    by_severity = {sev: sev_counts.get(sev, 0) for sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE")}
+
     return jsonify(
         blocked_ip_count=len(ips),
         blocked_ips=ips,
+        blocked=blocked,
+        by_reason=by_reason,
+        by_severity=by_severity,
         formats={
             "plain": plain,
             "nftables": nftables,

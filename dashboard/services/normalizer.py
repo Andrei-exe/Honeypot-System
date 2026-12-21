@@ -185,7 +185,7 @@ def normalize_session(summary, ip_families=None, alerts_by_session=None):
                 "severity": al.get("severity") or "NONE",
             })
 
-    cmd_blob = " ".join(commands) + " " + " ".join(downloads)
+    cmd_blob = " ".join(c for c in commands if isinstance(c, str)) + " " + " ".join(d for d in downloads if isinstance(d, str))
     tags = _extract_tags_from_text(cmd_blob)
     if honeytoken_hit and "HONEYTOKEN" not in tags:
         tags.append("HONEYTOKEN")
@@ -251,6 +251,8 @@ def normalize_session(summary, ip_families=None, alerts_by_session=None):
 
 def compute_session_store_health(total_sessions, sessions_list):
     """Computes SessionStore saturation (2000 cap) and the HTTP vs interactive share."""
+    if not isinstance(total_sessions, (int, float)):  # engine sent "total": null
+        total_sessions = len(sessions_list)
     proto_counts = Counter()
     for s in sessions_list:
         proto_counts[(s.get("protocol") or "UNKNOWN").upper()] += 1

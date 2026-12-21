@@ -108,7 +108,9 @@ def translate_reason(text):
         return f"brute-force attack detected ({m.group(1)} wrong passwords in {m.group(2)} minutes)"
     for old, new in PREFIXES:
         if text.startswith(old):
-            out = new + text[len(old):]
+            rest = text[len(old):]
+            # the engine writes "necunoscut" (texts.UNKNOWN) when a file_download event has no URL
+            out = new + ("unknown" if rest == "necunoscut" else rest)
             out = _secrets(out)
             for s_old, s_new in SUFFIXES:
                 if out.endswith(s_old):
@@ -167,7 +169,8 @@ RECOMMENDATIONS = {
     "Urmareste schimbarile din firewall si din /etc/hosts.deny (ex. cu AIDE) si alerteaza la orice modificare.": "Watch for changes to the firewall and /etc/hosts.deny (e.g. with AIDE) and alert on any change.",
     "Sterge sshpass de pe servere si limiteaza SSH-ul spre exterior: un server compromis nu trebuie sa intre in altele.": "Remove sshpass from servers and limit outgoing SSH: a compromised server must not log in to others.",
     "Atacatorul verifica daca e intr-o capcana: e unul mai atent, urmareste ce face mai departe.": "The attacker is checking for a trap: a more careful one, so watch what it does next.",
-    "Actualizeaza PHP (CVE-2024-4577) si nu rula PHP ca CGI pe Windows.": "Update PHP (CVE-2024-4577) and do not run PHP as CGI on Windows.",
+    "Actualizeaza bash si nu lasa scripturi CGI vechi expuse pe internet.": "Update bash and do not leave old CGI scripts exposed on the internet.",
+    "Actualizeaza PHP (CVE-2024-4577) si nu rula PHP ca CGI pe Windows.":"Update PHP (CVE-2024-4577) and do not run PHP as CGI on Windows.",
     "Brute force-ul impartit pe multe IP-uri ocoleste fail2ban: pe SSH doar chei, fara parole.": "Brute force spread over many IPs gets past fail2ban: SSH keys only, no passwords.",
 }
 

@@ -21,7 +21,7 @@ const COMMANDS = [
   { group: "Go to", label: "Campaigns", hint: "4", action: () => store.setView("campaigns") },
   { group: "Go to", label: "Attackers", hint: "5", action: () => store.setView("attackers") },
   { group: "Go to", label: "Attack techniques", hint: "6", action: () => store.setView("killchain") },
-  { group: "Go to", label: "Blocklist", hint: "7", action: () => store.setView("defense") },
+  { group: "Go to", label: "Defense (blocklist)", hint: "7", action: () => store.setView("defense") },
 
   { group: "Filter", label: "High and critical alerts", hint: "sev:high+", action: () => applyFilter("sev:high+", "alerts") },
   { group: "Filter", label: "Alerts with a password", hint: "has:creds", action: () => applyFilter("has:creds", "alerts") },
@@ -69,7 +69,7 @@ export function initCommandPalette() {
       .map(
         (cmd, i) => `
         <div class="palette-item ${i === selectedIdx ? "selected" : ""}" data-cmd-idx="${i}">
-          <span><span class="palette-hint" style="display:inline-block;width:72px;">${escapeHtml(cmd.group)}</span>${escapeHtml(cmd.label)}</span>
+          <span class="palette-main"><span class="palette-group">${escapeHtml(cmd.group)}</span>${escapeHtml(cmd.label)}</span>
           <span class="palette-hint">${escapeHtml(cmd.hint)}</span>
         </div>`
       )

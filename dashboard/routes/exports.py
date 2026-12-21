@@ -1,10 +1,12 @@
 import sys
 """Export endpoints (generated in RAM, no files written to disk)."""
 
+import traceback
 from collections import defaultdict
 from datetime import datetime, timezone
 
 from flask import Blueprint, Response, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 from config import DEFAULT_SESSIONS_LIMIT
 from services.engine_client import EngineError, engine_client
@@ -25,6 +27,15 @@ from services.normalizer import (
 )
 
 exports_bp = Blueprint("exports_bp", __name__)
+
+
+@exports_bp.errorhandler(Exception)
+def _unexpected_error(exc):
+    """Last resort for data the views did not expect (a broken engine reply): JSON, no traceback to the client."""
+    if isinstance(exc, HTTPException):
+        return exc
+    traceback.print_exc(file=sys.stderr)
+    return jsonify(error="unexpected data from threat-engine"), 502
 
 
 def _stamp():

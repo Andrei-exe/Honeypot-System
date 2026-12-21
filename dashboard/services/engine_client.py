@@ -1,5 +1,6 @@
 """Thread-safe HTTP client for the threat-engine, with a small in-RAM cache and latency metrics."""
 
+import http.client
 import json
 import threading
 import time
@@ -81,6 +82,9 @@ class EngineClient:
                 raw = resp.read().decode("utf-8", errors="replace")
                 latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 payload = json.loads(raw) if expect_json else raw
+                if expect_json and not isinstance(payload, dict):
+                    # every engine JSON endpoint answers with an object; anything else is a broken upstream
+                    raise ValueError(f"expected a JSON object, got {type(payload).__name__}")
         except urllib.error.HTTPError as exc:
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             body = ""
@@ -95,7 +99,7 @@ class EngineClient:
                     self._metrics["errors_total"] += 1
                     self._metrics["last_error"] = f"HTTP {exc.code}: {body[:160]}"
             raise EngineError(body or f"threat-engine HTTP {exc.code}", status_code=exc.code) from exc
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             with self._lock:
                 self._metrics["requests_total"] += 1

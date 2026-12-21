@@ -119,12 +119,24 @@ def _handle_ip_query(ip, wants_block):
             return {"reply": reply, "facts": facts, "code": code, "actions": actions}
         raise
 
-    score = profile.get("total_score") or profile.get("score") or 0
-    alerts_cnt = profile.get("alert_count") or len(profile.get("alerts") or [])
-    sessions_cnt = profile.get("session_count") or len(profile.get("sessions") or [])
+    def count(*keys):
+        # threat-engine/profiles.py: "threat_score", "total_alerts", "sessions" (a number), "login_attempts"
+        for key in keys:
+            value = profile.get(key)
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                return value
+            if isinstance(value, list):
+                return len(value)
+        return 0
+
+    score = count("threat_score", "total_score", "score")
+    alerts_cnt = count("total_alerts", "alert_count", "alerts")
+    sessions_cnt = count("sessions", "session_count")
     protos = sorted({str(p).upper() for p in (profile.get("protocols") or [])})
     cmds = profile.get("commands") or []
-    creds = profile.get("credentials") or []
+    creds_cnt = count("credentials", "login_attempts")
 
     facts = [
         {"label": "IP", "value": ip},
@@ -138,8 +150,8 @@ def _handle_ip_query(ip, wants_block):
     )
     if cmds:
         reply += f" Executed {len(cmds)} shell command(s) (latest: {str(cmds[-1])[:80]})."
-    elif creds:
-        reply += f" Recorded {len(creds)} credential attempt(s)."
+    elif creds_cnt:
+        reply += f" Recorded {creds_cnt} credential attempt(s)."
     if wants_block:
         reply += " Firewall block rules are ready below."
     return {"reply": reply, "facts": facts, "code": code, "actions": actions}
@@ -154,7 +166,9 @@ def _handle_summary():
     sev = stats.get("alerts_by_severity") or {}
     crit = sev.get("CRITICAL", 0)
     high = sev.get("HIGH", 0)
-    stored_sess = sessions_raw.get("total", len(sessions_raw.get("sessions") or []))
+    stored_sess = sessions_raw.get("total")
+    if not isinstance(stored_sess, int):
+        stored_sess = len(sessions_raw.get("sessions") or [])
     sat_pct = round((stored_sess / 2000.0) * 100, 1)
 
     top_ip = (stats.get("top_ips") or [{}])[0]

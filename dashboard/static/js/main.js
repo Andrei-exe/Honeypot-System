@@ -98,21 +98,32 @@ function schedulePolling() {
   }, st.refreshMs || 4000);
 }
 
-/* ---------- Top bar, side menu, offline banner ---------- */
+/* ---------- Top bar, side menu, tab bar, offline banner ---------- */
 
-/** Quiet / Active / Under attack, next to the connection status. Never breaks the page. */
-function updateThreatPill(st, statusPill) {
+const PAGE_NAMES = {
+  overview: "Overview",
+  alerts: "Alerts",
+  sessions: "Sessions",
+  campaigns: "Campaigns",
+  attackers: "Attackers",
+  killchain: "Attack techniques",
+  defense: "Defense",
+};
+const TABBAR_VIEWS = new Set(["overview", "alerts", "sessions", "attackers"]);
+
+/** Writes text / classes only when they changed, so the 4 s poll does not touch the DOM needlessly. */
+function setText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function setClass(el, cls) {
+  if (el && el.className !== cls) el.className = cls;
+}
+
+/** Quiet / Active / Under attack, in the top bar. Never breaks the page. */
+function updateThreatPill(st) {
   try {
-    let el = document.getElementById("threat-pill");
-    if (!el && statusPill) {
-      el = document.createElement("button");
-      el.id = "threat-pill";
-      el.type = "button";
-      el.className = "threat-pill hidden";
-      el.innerHTML = '<span class="threat-dot"></span><span class="threat-label"></span><span class="threat-reason"></span>';
-      el.addEventListener("click", () => store.setView("alerts"));
-      statusPill.insertAdjacentElement("afterend", el);
-    }
+    const el = document.getElementById("threat-pill");
     if (!el) return;
     const ov = st.data.overview;
     if (!ov || !st.telemetry.online) {
@@ -120,10 +131,12 @@ function updateThreatPill(st, statusPill) {
       return;
     }
     const t = threatLevel(ov.recent_alerts);
-    el.className = `threat-pill ${t.level}`;
-    el.querySelector(".threat-label").textContent = t.label;
-    el.querySelector(".threat-reason").textContent = t.reason;
-    el.title = `${t.label}: ${t.reason}. Click to see the alerts.`;
+    setClass(el, `threat-pill threat ${t.level}`);
+    setText(el.querySelector(".threat-label"), t.label);
+    setText(el.querySelector(".threat-reason"), t.reason);
+    const tip = `${t.label}: ${t.reason}. Click to see the alerts.`;
+    if (el.title !== tip) el.title = tip;
+    el.dataset.level = t.level;
   } catch (err) {
     console.error("[dashboard] threat level", err);
   }
@@ -135,59 +148,86 @@ function updateChrome(st) {
   const pill = document.getElementById("tel-status");
   const syncEl = document.getElementById("tel-sync");
   const liveBtn = document.getElementById("btn-live");
+  const shell = document.getElementById("soc-shell");
   const tel = st.telemetry;
+  const connecting = !tel.lastSync && tel.online;
 
-  if (led && stText) {
-    led.className = `led ${tel.online ? "ok" : "crit"}`;
-    stText.textContent = tel.online ? "Online" : "Offline";
-  }
+  setClass(led, `led pulse ${connecting ? "warn" : tel.online ? "ok" : "crit"}`);
+  setText(stText, connecting ? "Connecting…" : tel.online ? "Agent online" : "Engine offline");
+  if (pill) pill.classList.toggle("offline", !tel.online);
 
   if (pill) {
     const h = (st.data.overview && st.data.overview.session_health) || {};
-    pill.title = [
+    const title = [
       tel.error ? `Error: ${tel.error}` : "Connected to threat-engine",
       `API response: ${Number(tel.latencyMs || 0).toFixed(0)} ms`,
       `Sessions stored: ${fmtNum(h.total_stored || 0)} of ${fmtNum(h.capacity || 2000)}`,
       `GeoIP: ${tel.geoip ? "on" : "off"}`,
     ].join("\n");
+    if (pill.title !== title) pill.title = title;
   }
 
-  if (syncEl) syncEl.textContent = tel.lastSync ? `Updated ${fmtShort(tel.lastSync)}` : "";
+  const syncText = tel.lastSync ? `Updated ${fmtShort(tel.lastSync)}` : "";
+  setText(syncEl, syncText);
+  setText(
+    document.getElementById("sheet-status"),
+    `${tel.online ? "Agent online" : "Engine offline"}${syncText ? ` · ${syncText}` : ""}${st.live ? "" : " · live updates paused"}`
+  );
 
-  updateThreatPill(st, pill);
+  updateThreatPill(st);
 
   if (liveBtn) {
-    liveBtn.className = `btn ${st.live ? "live-on" : "live-paused"}`;
-    liveBtn.textContent = st.live ? "Live" : "Paused";
+    setClass(liveBtn, `icon-btn ${st.live ? "live-on" : "live-paused"}`);
+    liveBtn.setAttribute("aria-pressed", st.live ? "true" : "false");
+    const tip = st.live ? "Live · Space to pause" : "Paused · Space to resume";
+    if (liveBtn.dataset.tip !== tip) liveBtn.dataset.tip = tip;
   }
+  setText(document.getElementById("sheet-live-label"), st.live ? "Pause live updates" : "Resume live updates");
 
   const banner = document.getElementById("offline-banner");
   if (banner) {
     banner.classList.toggle("hidden", tel.online);
     if (!tel.online) {
-      banner.textContent = tel.lastSync
-        ? `Can't reach the threat engine. Showing data from ${fmtShort(tel.lastSync)}. Retrying automatically…`
-        : "Can't reach the threat engine. Retrying automatically…";
+      setText(
+        banner,
+        tel.lastSync
+          ? `Can't reach the threat engine. Showing data from ${fmtShort(tel.lastSync)}. Retrying automatically…`
+          : "Can't reach the threat engine. Retrying automatically…"
+      );
     }
   }
 
-  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === st.view);
+  // Active page: sidebar, tab bar, More sheet, breadcrumb, tab title
+  document.querySelectorAll(".nav-item[data-view], .tab[data-view], .sheet-item[data-view]").forEach((btn) => {
+    const on = btn.dataset.view === st.view;
+    btn.classList.toggle("active", on);
+    if (on) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
+  document.getElementById("tab-more")?.classList.toggle("active", !TABBAR_VIEWS.has(st.view));
+  const pageName = PAGE_NAMES[st.view] || "Overview";
+  setText(document.getElementById("crumb-page"), pageName);
+  const docTitle = `${pageName} · Honeypot`;
+  if (document.title !== docTitle) document.title = docTitle;
 
   const ov = st.data.overview;
   if (ov) {
     const setCnt = (id, val, isAlert = false) => {
       const el = document.getElementById(id);
       if (!el) return;
-      el.textContent = fmtNum(val || 0);
+      const text = fmtNum(val || 0);
+      setText(el, text);
       el.classList.toggle("alert", Boolean(isAlert && val > 0));
-      el.style.display = val > 0 ? "" : "none";
+      const disp = val > 0 ? "" : "none";
+      if (el.style.display !== disp) el.style.display = disp;
+      document.querySelectorAll(`[data-count-for="${id}"]`).forEach((m) => setText(m, val > 0 ? text : ""));
     };
     const stats = ov.stats || {};
     const c = ov.counters || {};
     const h = ov.session_health || {};
-    setCnt("nav-cnt-alerts", stats.total_alerts);
+    const critical = Number((stats.alerts_by_severity || {}).CRITICAL || 0);
+    setCnt("nav-cnt-alerts", stats.total_alerts, critical > 0);
+    document.getElementById("tab-dot-alerts")?.classList.toggle("on", critical > 0);
     setCnt("nav-cnt-sessions", h.total_stored);
     const campData = st.data.campaigns;
     if (campData) setCnt("nav-cnt-campaigns", (campData.total_campaigns || 0) + (campData.total_families || 0));
@@ -197,8 +237,10 @@ function updateChrome(st) {
 
   const qStatus = document.getElementById("dsl-query-status");
   const parsed = parseQuery(st.query);
-  if (qStatus) {
-    qStatus.textContent = parsed.empty ? "" : `${parsed.clauses.length} filter${parsed.clauses.length === 1 ? "" : "s"}`;
+  setText(qStatus, parsed.empty ? "" : `${parsed.clauses.length} filter${parsed.clauses.length === 1 ? "" : "s"}`);
+  if (shell) {
+    shell.classList.toggle("has-query", !parsed.empty);
+    shell.classList.toggle("insp-open", Boolean(st.inspector && st.inspector.open));
   }
   document.querySelectorAll("[data-dsl-append]").forEach((chip) => {
     chip.classList.toggle("active", st.query.trim() === chip.dataset.dslAppend);
@@ -221,6 +263,8 @@ function renderWorkspace(st) {
   } else {
     destroyCurrentCanvasViews();
     activeRenderedView = st.view;
+    enteredView = null;
+    host.classList.remove("is-entering");
   }
 
   const render = RENDERERS[st.view];
@@ -253,6 +297,22 @@ function renderWorkspace(st) {
   } else {
     host.scrollTop = 0;
   }
+  markPageEntering(host, st.view);
+}
+
+/**
+ * Cards rise in once, the first time a page is drawn with real content
+ * (not on every 4 s refresh). CSS: .is-entering .card / .panel.
+ */
+let enteredView = null;
+let enteringTimer = 0;
+function markPageEntering(host, view) {
+  if (enteredView === view) return;
+  if (!host.querySelector(".card, .panel, .kpi-cell")) return; // still "Loading…"
+  enteredView = view;
+  host.classList.add("is-entering");
+  window.clearTimeout(enteringTimer);
+  enteringTimer = window.setTimeout(() => host.classList.remove("is-entering"), 1400);
 }
 
 function safeRenderInspector() {
@@ -351,21 +411,226 @@ function bindHelpPopover() {
   });
 }
 
-function bindStaticControls() {
-  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
-    btn.addEventListener("click", () => store.setView(btn.dataset.view));
+/* ---------- Sheets (More / Export), tablet rail, mobile search ---------- */
+
+const SHEET_MS = 380;
+let openSheetName = null;
+
+function shellEl() {
+  return document.getElementById("soc-shell");
+}
+
+function openSheet(name) {
+  const sheet = document.getElementById(`sheet-${name}`);
+  const backdrop = document.getElementById("sheet-backdrop");
+  if (!sheet || !backdrop) return;
+  if (openSheetName && openSheetName !== name) closeSheets(true);
+  openSheetName = name;
+  sheet.hidden = false;
+  sheet.style.transform = "";
+  void sheet.offsetWidth; // start the transition from the closed position
+  sheet.classList.add("open");
+  backdrop.classList.add("open");
+  window.setTimeout(() => sheet.querySelector(".sheet-item")?.focus({ preventScroll: true }), 60);
+}
+
+function closeSheets(instant = false) {
+  const backdrop = document.getElementById("sheet-backdrop");
+  backdrop?.classList.remove("open");
+  document.querySelectorAll(".sheet.open, .sheet:not([hidden])").forEach((sheet) => {
+    sheet.classList.remove("open");
+    sheet.style.transform = "";
+    const hide = () => {
+      if (!sheet.classList.contains("open")) sheet.hidden = true;
+    };
+    if (instant) hide();
+    else window.setTimeout(hide, SHEET_MS);
   });
+  openSheetName = null;
+}
+
+function setRail(open) {
+  shellEl()?.classList.toggle("rail-open", Boolean(open));
+}
+
+function refreshNow() {
+  fetchForView(store.get().view, true);
+  backgroundOverviewRefresh();
+  showToast("Refreshed");
+  const btn = document.getElementById("btn-refresh");
+  if (btn) {
+    btn.classList.remove("spin");
+    void btn.offsetWidth;
+    btn.classList.add("spin");
+    window.setTimeout(() => btn.classList.remove("spin"), 800);
+  }
+}
+
+/**
+ * Drag a bottom sheet down to close it (phones). Starts only on the handle /
+ * header area (canStart), never inside scrolling content.
+ */
+function bindDragToClose(el, { canStart, onClose, enabled }) {
+  if (!el) return;
+  let startY = 0;
+  let lastY = 0;
+  let lastT = 0;
+  let vel = 0;
+  let dy = 0;
+  let active = false;
+  let pid = null;
+
+  el.addEventListener("pointerdown", (ev) => {
+    if (!enabled() || ev.button > 0 || !canStart(ev)) return;
+    active = true;
+    pid = ev.pointerId;
+    startY = lastY = ev.clientY;
+    lastT = performance.now();
+    vel = 0;
+    dy = 0;
+    el.classList.add("dragging");
+    el.classList.remove("settling");
+  });
+
+  el.addEventListener("pointermove", (ev) => {
+    if (!active || ev.pointerId !== pid) return;
+    if (Math.abs(ev.clientY - startY) > 4 && !el.hasPointerCapture(pid)) {
+      try {
+        el.setPointerCapture(pid);
+      } catch {
+        // pointer already gone
+      }
+    }
+    const now = performance.now();
+    vel = (ev.clientY - lastY) / Math.max(1, now - lastT);
+    lastY = ev.clientY;
+    lastT = now;
+    dy = Math.max(0, ev.clientY - startY);
+    el.style.transform = `translateY(${dy}px)`;
+  });
+
+  const end = (ev) => {
+    if (!active || (ev && ev.pointerId !== pid)) return;
+    active = false;
+    el.classList.remove("dragging");
+    const close = dy > Math.min(140, el.offsetHeight * 0.25) || (vel > 0.6 && dy > 24);
+    el.classList.add("settling");
+    el.style.transform = close ? "translateY(100%)" : "";
+    window.setTimeout(() => {
+      el.classList.remove("settling");
+      if (close) {
+        onClose();
+        el.style.transform = "";
+      }
+    }, close ? 260 : 300);
+  };
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+}
+
+const isPhone = () => window.matchMedia("(max-width: 820px)").matches;
+
+function bindShellControls() {
+  // Any page link: sidebar, tab bar, More sheet
+  document.querySelectorAll(".nav-item[data-view], .tab[data-view], .sheet-item[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      store.setView(btn.dataset.view);
+      closeSheets();
+      setRail(false);
+    });
+  });
+
+  document.querySelectorAll("[data-open-sheet]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      setRail(false);
+      openSheet(btn.dataset.openSheet);
+    });
+  });
+
+  document.querySelectorAll("[data-close-sheet]").forEach((btn) => btn.addEventListener("click", () => closeSheets()));
+  document.getElementById("sheet-backdrop")?.addEventListener("click", () => closeSheets());
+  document.querySelectorAll("#sheet-export a.sheet-item").forEach((a) => a.addEventListener("click", () => closeSheets()));
+
+  const actions = {
+    assistant: () => document.getElementById("btn-copilot")?.click(),
+    palette: () => store.setPalette(true),
+    live: () => {
+      store.toggleLive();
+      showToast(store.get().live ? "Live updates on" : "Live updates paused");
+    },
+    refresh: refreshNow,
+  };
+  document.querySelectorAll(".sheet-item[data-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closeSheets();
+      const fn = actions[btn.dataset.action];
+      if (fn) window.setTimeout(fn, 10);
+    });
+  });
+
+  document.querySelectorAll(".sheet").forEach((sheet) => {
+    bindDragToClose(sheet, {
+      enabled: isPhone,
+      canStart: (ev) => !ev.target.closest(".sheet-list, button, a"),
+      onClose: () => closeSheets(true),
+    });
+  });
+
+  // Tablet: icon-only rail expands over the page
+  document.getElementById("btn-rail")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    setRail(!shellEl()?.classList.contains("rail-open"));
+  });
+  document.querySelector(".workspace-col")?.addEventListener("click", () => setRail(false));
+
+  // Phone: search button shows the filter toolbar
+  document.getElementById("btn-search-toggle")?.addEventListener("click", () => {
+    const shell = shellEl();
+    if (!shell) return;
+    const open = !shell.classList.contains("search-open");
+    shell.classList.toggle("search-open", open);
+    if (open) window.setTimeout(() => document.getElementById("dsl-query-input")?.focus(), 30);
+  });
+
+  document.getElementById("threat-pill")?.addEventListener("click", () => store.setView("alerts"));
+
+  // Inspector: backdrop tap closes it; on phones drag the handle down to close
+  document.getElementById("inspector-backdrop")?.addEventListener("click", () => store.closeInspector());
+  bindDragToClose(document.getElementById("inspector-pane"), {
+    enabled: isPhone,
+    canStart: (ev) => !ev.target.closest(".inspector-content, .inspector-tabs, button, a, input, select, textarea"),
+    onClose: () => store.closeInspector(),
+  });
+
+  // Esc closes sheets / the expanded rail before anything else
+  window.addEventListener(
+    "keydown",
+    (ev) => {
+      if (ev.key !== "Escape") return;
+      if (openSheetName) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        closeSheets();
+      } else if (shellEl()?.classList.contains("rail-open")) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        setRail(false);
+      }
+    },
+    true
+  );
+}
+
+function bindStaticControls() {
+  bindShellControls();
 
   document.getElementById("btn-live")?.addEventListener("click", () => {
     store.toggleLive();
     showToast(store.get().live ? "Live updates on" : "Live updates paused");
   });
 
-  document.getElementById("btn-refresh")?.addEventListener("click", () => {
-    fetchForView(store.get().view, true);
-    backgroundOverviewRefresh();
-    showToast("Refreshed");
-  });
+  document.getElementById("btn-refresh")?.addEventListener("click", refreshNow);
 
   document.getElementById("btn-palette")?.addEventListener("click", () => store.setPalette(true));
 
@@ -442,6 +707,11 @@ function bootstrap() {
     }
     if (reason === "live") {
       schedulePolling();
+      return;
+    }
+    if (reason === "error") {
+      // still waiting for the first data: swap the loading skeleton for the "can't reach" message
+      if (!st.data[st.view]) renderWorkspace(st);
       return;
     }
     if (reason === "view") {

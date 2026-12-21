@@ -12,3 +12,7 @@ venv/
 Dockerfile
 .dockerignore
 .gitignore
+
+# tests run on the developer machine, not inside the container
+tests/
+.pytest_cache/

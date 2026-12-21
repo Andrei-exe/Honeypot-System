@@ -1,9 +1,21 @@
-/* Data tables: sticky header, readable rows, keyboard selection. */
+/* Data tables: sticky header, hover / selected rows, new-row flash, and on
+ * phones every row becomes a small card.
+ *
+ * Works for <table class="soc-table"> (existing pages) and <table class="data-table">.
+ *
+ * Mobile card conventions (optional, for page code):
+ *   <td data-label="Source IP">   label shown above the value
+ *   <td class="cell-primary">     full-width title line of the card
+ *   <td class="cell-hide-sm">     hidden on phones
+ *   <td class="cell-end">         pushed to the right of its line
+ * Without data-label the cells simply flow as a compact wrapped line.
+ */
 
 .table-scroll {
   width: 100%;
-  overflow: auto;
   max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .table-scroll.bounded-md {
@@ -12,27 +24,42 @@
 
 .table-scroll.bounded-lg {
   max-height: calc(100vh - 230px);
+  max-height: calc(100dvh - 230px);
 }
 
-.soc-table {
+.soc-table,
+.data-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
-  font-size: 14px;
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.soc-table thead th {
+/* An empty table only has the full-width message row (colspan = all columns). When narrow
+   layouts hide columns, that colspan would create a phantom column that squeezes the headers:
+   size the columns by their headers instead. */
+.soc-table:has(> tbody > tr > td.empty-state[colspan]) {
+  table-layout: auto;
+}
+
+.soc-table thead th,
+.data-table thead th {
   position: sticky;
   top: 0;
   z-index: 5;
-  height: 38px;
+  height: 40px;
   padding: 0 12px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-default);
-  color: var(--text-muted);
-  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(17, 17, 17, 0.92);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--faint);
+  font-size: 11px;
   font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -40,54 +67,68 @@
   user-select: none;
 }
 
-.soc-table thead th.sortable {
+.soc-table thead th:first-child,
+.data-table thead th:first-child,
+.soc-table tbody td:first-child,
+.data-table tbody td:first-child {
+  padding-left: 18px;
+}
+
+.soc-table thead th:last-child,
+.data-table thead th:last-child,
+.soc-table tbody td:last-child,
+.data-table tbody td:last-child {
+  padding-right: 18px;
+}
+
+.soc-table thead th.sortable,
+.data-table thead th.sortable {
   cursor: pointer;
+  transition: color var(--dur-1);
 }
 
-.soc-table thead th.sortable:hover {
-  color: var(--text-bright);
+.soc-table thead th.sortable:hover,
+.data-table thead th.sortable:hover {
+  color: var(--text-2);
 }
 
-.soc-table thead th.sort-asc::after {
+.soc-table thead th.sort-asc,
+.soc-table thead th.sort-desc,
+.data-table thead th.sort-asc,
+.data-table thead th.sort-desc {
+  color: var(--text-2);
+}
+
+.soc-table thead th.sort-asc::after,
+.data-table thead th.sort-asc::after {
   content: " \2191";
-  color: var(--state-accent);
+  color: var(--accent);
 }
 
-.soc-table thead th.sort-desc::after {
+.soc-table thead th.sort-desc::after,
+.data-table thead th.sort-desc::after {
   content: " \2193";
-  color: var(--state-accent);
+  color: var(--accent);
 }
 
 .soc-table thead th.num,
-.soc-table tbody td.num {
+.soc-table tbody td.num,
+.data-table thead th.num,
+.data-table tbody td.num {
   text-align: right;
 }
 
-.soc-table tbody tr {
+.soc-table tbody tr,
+.data-table tbody tr {
   height: var(--row-h);
-  border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
+  transition: background var(--dur-1);
 }
 
-.soc-table tbody tr:last-child {
-  border-bottom: none;
-}
-
-.soc-table tbody tr:hover {
-  background: var(--bg-hover);
-}
-
-.soc-table tbody tr.selected {
-  background: var(--bg-selected);
-}
-
-/* Only critical rows get a colored edge, so they stand out */
-.soc-table tbody tr.sev-row-CRITICAL td:first-child {
-  box-shadow: inset 3px 0 0 var(--sev-critical);
-}
-
-.soc-table tbody td {
+.soc-table tbody td,
+.data-table tbody td {
   padding: 0 12px;
+  border-bottom: 1px solid var(--line);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -95,27 +136,112 @@
   vertical-align: middle;
 }
 
+.soc-table tbody tr:last-child td,
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.soc-table tbody tr:hover,
+.data-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.soc-table tbody tr.selected,
+.data-table tbody tr.selected {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035));
+}
+
+.soc-table tbody tr.selected td:first-child,
+.data-table tbody tr.selected td:first-child {
+  box-shadow: inset 2px 0 0 var(--text);
+}
+
+/* Critical rows get an accent edge so they stand out */
+.soc-table tbody tr.sev-row-CRITICAL td:first-child,
+.data-table tbody tr.sev-row-CRITICAL td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Rows that arrived with the latest refresh: short accent wash */
+@keyframes row-flash {
+  from {
+    background-color: rgba(255, 77, 31, 0.16);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.soc-table tbody tr.is-new td,
+.data-table tbody tr.is-new td {
+  animation: row-flash 2.4s ease-out;
+}
+
+/* Empty row inside a table */
+.soc-table tbody td.empty-state,
+.data-table tbody td.empty-state {
+  height: auto;
+  padding: 32px 12px;
+  white-space: normal;
+  cursor: default;
+}
+
+.soc-table tbody tr:has(> td.empty-state),
+.data-table tbody tr:has(> td.empty-state) {
+  cursor: default;
+  background: transparent;
+}
+
 .ip-link {
-  color: var(--state-accent);
-  font-family: var(--font-mono);
-  font-size: 13px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
   cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: color var(--dur-1), text-decoration-color var(--dur-1);
 }
 
 .ip-link:hover {
+  color: var(--text);
   text-decoration: underline;
+  text-decoration-color: var(--accent);
 }
 
 .cell-muted {
-  color: var(--text-muted);
+  color: var(--muted);
+}
+
+.soc-table td.cell-muted.mono,
+.data-table td.cell-muted.mono {
+  color: var(--faint);
 }
 
 .cell-strong {
-  color: var(--text-bright);
+  color: var(--text);
   font-weight: 600;
 }
 
-/* Attack stage dots (6 steps) */
+.time-cell {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* "Show more" footer under long tables */
+.table-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 49px; /* same height with or without the "Show more" button: no jump */
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+/* Attack stage dots (6 steps): grayscale ramp, last steps in accent */
 .stage-pips {
   display: inline-flex;
   align-items: center;
@@ -126,12 +252,225 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--border-default);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .stage-pip.on-1,
-.stage-pip.on-2 { background: var(--sev-low); }
-.stage-pip.on-3 { background: var(--sev-medium); }
-.stage-pip.on-4 { background: var(--sev-high); }
+.stage-pip.on-2 { background: var(--g-4); }
+.stage-pip.on-3 { background: var(--g-3); }
+.stage-pip.on-4 { background: var(--g-1); }
 .stage-pip.on-5,
-.stage-pip.on-6 { background: var(--sev-critical); }
+.stage-pip.on-6 {
+  background: var(--accent);
+  box-shadow: 0 0 6px rgba(255, 77, 31, 0.5);
+}
+
+/* =====================================================================
+ * Phones: rows become stacked cards
+ * ===================================================================== */
+@media (max-width: 820px) {
+  .table-scroll.bounded-lg,
+  .table-scroll.bounded-md {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .soc-table,
+  .data-table,
+  .soc-table tbody,
+  .data-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .soc-table thead,
+  .data-table thead {
+    display: none;
+  }
+
+  .soc-table tbody,
+  .data-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+  }
+
+  /* A panel that only wraps a table melts away: the rows are the cards */
+  .panel:has(.soc-table),
+  .panel:has(.data-table) {
+    overflow: visible;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    border-radius: 0;
+  }
+
+  .panel:has(.soc-table) > .panel-head,
+  .panel:has(.data-table) > .panel-head {
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+
+  .panel:has(.soc-table) .soc-table tbody,
+  .panel:has(.data-table) .data-table tbody {
+    padding: 0;
+  }
+
+  .soc-table tbody tr,
+  .data-table tbody tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    height: auto;
+    min-height: 48px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: linear-gradient(180deg, #181818, #121212);
+    box-shadow: var(--inset-hi);
+  }
+
+  .soc-table tbody tr:hover,
+  .data-table tbody tr:hover {
+    background: linear-gradient(180deg, #1b1b1b, #141414);
+  }
+
+  .soc-table tbody tr:active,
+  .data-table tbody tr:active {
+    transform: scale(0.99);
+  }
+
+  .soc-table tbody tr.selected,
+  .data-table tbody tr.selected {
+    border-color: var(--line-3);
+  }
+
+  .soc-table tbody tr.sev-row-CRITICAL,
+  .data-table tbody tr.sev-row-CRITICAL {
+    border-color: rgba(255, 77, 31, 0.35);
+  }
+
+  .soc-table tbody tr.selected td:first-child,
+  .data-table tbody tr.selected td:first-child,
+  .soc-table tbody tr.sev-row-CRITICAL td:first-child,
+  .data-table tbody tr.sev-row-CRITICAL td:first-child {
+    box-shadow: none;
+  }
+
+  .soc-table tbody tr.is-new,
+  .data-table tbody tr.is-new {
+    animation: row-flash 2.4s ease-out;
+  }
+
+  .soc-table tbody tr.is-new td,
+  .data-table tbody tr.is-new td {
+    animation: none;
+  }
+
+  .soc-table tbody td,
+  .data-table tbody td,
+  .soc-table tbody td:first-child,
+  .data-table tbody td:first-child,
+  .soc-table tbody td:last-child,
+  .data-table tbody td:last-child {
+    display: block;
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  /* Cells with text in them (not badges) take the rest of the line */
+  .soc-table tbody td[title],
+  .data-table tbody td[title] {
+    flex: 1 1 100%;
+    order: 10;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    color: var(--text);
+  }
+
+  .soc-table tbody td.num,
+  .data-table tbody td.num,
+  .soc-table tbody td.cell-end,
+  .data-table tbody td.cell-end {
+    margin-left: auto;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .soc-table tbody td.cell-primary,
+  .data-table tbody td.cell-primary {
+    flex: 1 1 100%;
+    order: -1;
+    white-space: normal;
+    color: var(--text);
+    font-weight: 500;
+    font-size: 14px;
+  }
+
+  .soc-table tbody td.cell-hide-sm,
+  .data-table tbody td.cell-hide-sm {
+    display: none;
+  }
+
+  /* Labelled cells: two per line, label above value */
+  .soc-table tbody td[data-label],
+  .data-table tbody td[data-label] {
+    flex: 1 1 calc(50% - 10px);
+  }
+
+  .soc-table tbody td[data-label]::before,
+  .data-table tbody td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 1px;
+    color: var(--faint);
+    font: 500 10px/1.4 var(--font);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .soc-table tbody td.empty-state,
+  .data-table tbody td.empty-state {
+    flex: 1 1 100%;
+    padding: 20px 0;
+    text-align: center;
+  }
+
+  .soc-table tbody tr:has(> td.empty-state),
+  .data-table tbody tr:has(> td.empty-state) {
+    background: transparent;
+    border-style: dashed;
+    box-shadow: none;
+  }
+
+  .table-foot {
+    flex-wrap: wrap;
+    padding: 10px 14px 14px;
+    border-top: 0;
+  }
+
+  .table-foot .btn {
+    flex: 1 1 auto;
+    height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .soc-table tbody tr.is-new td,
+  .data-table tbody tr.is-new td,
+  .soc-table tbody tr.is-new,
+  .data-table tbody tr.is-new {
+    animation: none;
+  }
+}

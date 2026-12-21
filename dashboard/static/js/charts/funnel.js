@@ -1,10 +1,29 @@
 /**
- * "How far attackers got": one horizontal bar per attack stage (HTML5 canvas, HiDPI).
+ * charts/funnel.js — stepped capsule bars (HTML, no canvas).
+ *
+ * stepBars(container, opts) -> { update(items), destroy(), el }
+ *   items: [{ key, label, value, crit?, tip? }]   (label / tip are plain text, escaped here)
+ *   opts : { onSelect(i, item), formatValue(v), pctOf: "first" | "max" | "sum" | null, ariaLabel }
+ *   One row per item: full label (the label column is sized to the longest label, so nothing is ever cut),
+ *   a striped capsule track with a grayscale fill (accent when item.crit), the value and a percentage.
+ *   Hover / focus / tap shows a blurred tooltip; click / Enter calls onSelect.
+ *   update() with the same keys only moves the fills (CSS transition), so the 4 s refresh never re-animates.
+ *
+ * KillChainFunnel(container, { onStageClick }) -> { setData(funnel), destroy() }
+ *   "How far attackers got": the engine funnel [{ code, stage, sessions }] as step bars, in English.
  */
 
-const STAGE_COLORS = ["#6b9ce8", "#6b9ce8", "#d6b347", "#e8924a", "#ef5b5b", "#ef5b5b"];
+import { createTooltip, fmt, reducedMotion } from "../core/chart.js";
+import { escapeHtml } from "../core/escape.js";
 
-const STAGE_LABELS = {
+export const STAGE_TEXT = {
+  connect: "Connected",
+  login_attempt: "Tried to log in",
+  login_success: "Logged in",
+  commands: "Ran commands",
+  download: "Downloaded files",
+  persistence: "Set up persistence",
+  // older engines only send the Romanian label
   conectare: "Connected",
   "incercare login": "Tried to log in",
   "login reusit": "Logged in",
@@ -13,145 +32,200 @@ const STAGE_LABELS = {
   persistenta: "Set up persistence",
 };
 
-const FONT = '13px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+export function stepBars(container, { onSelect = null, formatValue = fmt, pctOf = "first", ariaLabel = "" } = {}) {
+  const el = document.createElement("div");
+  el.className = "sb";
+  if (ariaLabel) el.setAttribute("aria-label", ariaLabel);
+  container.appendChild(el);
+  const tip = createTooltip(container);
+  let items = [];
+  let keySig = "";
+  let shown = false;
+  let tipIdx = -1;
 
-function roundRect(ctx, x, y, w, h, r) {
-  const rr = Math.min(r, h / 2, w / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.lineTo(x + w - rr, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
-  ctx.lineTo(x + w, y + h - rr);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-  ctx.lineTo(x + rr, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
-  ctx.lineTo(x, y + rr);
-  ctx.quadraticCurveTo(x, y, x + rr, y);
-  ctx.closePath();
-  ctx.fill();
+  function base() {
+    if (!items.length) return 1;
+    if (pctOf === "first") return Math.max(1, Number(items[0].value) || 0);
+    if (pctOf === "sum") return Math.max(1, items.reduce((n, it) => n + (Number(it.value) || 0), 0));
+    return Math.max(1, ...items.map((it) => Number(it.value) || 0));
+  }
+
+  function ratio(v) {
+    const max = Math.max(1, ...items.map((it) => Number(it.value) || 0));
+    const r = (Number(v) || 0) / max;
+    return r > 0 ? Math.max(0.015, r) : 0;
+  }
+
+  function pctText(v) {
+    if (!pctOf) return "";
+    return `${Math.round(((Number(v) || 0) / base()) * 100)}%`;
+  }
+
+  function build() {
+    el.innerHTML = items
+      .map(
+        (it, i) => `
+        <button type="button" class="sb-row${it.crit ? " crit" : ""}" data-sb="${i}" aria-label="${escapeHtml(
+          `${it.label}: ${formatValue(it.value)}`
+        )}">
+          <span class="sb-label">${escapeHtml(it.label)}</span>
+          <span class="sb-track"><span class="sb-fill" style="transform:scaleX(${shown || reducedMotion() ? ratio(it.value) : 0})"></span></span>
+          <span class="sb-val">${escapeHtml(formatValue(it.value))}</span>
+          ${pctOf ? `<span class="sb-pct">${pctText(it.value)}</span>` : ""}
+        </button>`
+      )
+      .join("");
+    el.classList.toggle("no-pct", !pctOf);
+    if (!shown && !reducedMotion()) {
+      // first real draw: grow the fills once
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          el.querySelectorAll(".sb-fill").forEach((f, i) => {
+            f.style.transform = `scaleX(${ratio(items[i] && items[i].value)})`;
+          });
+        })
+      );
+    }
+    shown = shown || items.length > 0;
+  }
+
+  function patch() {
+    el.querySelectorAll(".sb-row").forEach((row, i) => {
+      const it = items[i];
+      if (!it) return;
+      row.classList.toggle("crit", Boolean(it.crit));
+      row.querySelector(".sb-fill").style.transform = `scaleX(${ratio(it.value)})`;
+      const v = row.querySelector(".sb-val");
+      const txt = formatValue(it.value);
+      if (v.textContent !== txt) v.textContent = txt;
+      const p = row.querySelector(".sb-pct");
+      if (p && p.textContent !== pctText(it.value)) p.textContent = pctText(it.value);
+      row.setAttribute("aria-label", `${it.label}: ${txt}`);
+    });
+  }
+
+  function showTip(i) {
+    const row = el.querySelector(`[data-sb="${i}"]`);
+    const it = items[i];
+    if (!row || !it) return;
+    tipIdx = i;
+    el.querySelectorAll(".sb-row.on").forEach((r) => r.classList.remove("on"));
+    row.classList.add("on");
+    const track = row.querySelector(".sb-track");
+    const cr = container.getBoundingClientRect();
+    const tr = track.getBoundingClientRect();
+    const x = tr.left - cr.left + Math.max(24, tr.width * ratio(it.value));
+    const y = tr.top - cr.top;
+    const extra = it.tip ? `<div class="v">${escapeHtml(it.tip)}</div>` : "";
+    tip.show(Math.min(x, cr.width - 20), y, `<div class="t">${escapeHtml(it.label)}</div><div class="v"><b>${escapeHtml(formatValue(it.value))}</b>${pctOf ? `&nbsp;· ${pctText(it.value)}` : ""}</div>${extra}`);
+  }
+
+  function hideTip() {
+    tipIdx = -1;
+    el.querySelectorAll(".sb-row.on").forEach((r) => r.classList.remove("on"));
+    tip.hide();
+  }
+
+  let lastPointer = "mouse";
+  const onOver = (ev) => {
+    if (ev.pointerType && ev.pointerType !== "mouse") return;
+    const row = ev.target.closest(".sb-row");
+    if (row) showTip(Number(row.dataset.sb));
+  };
+  const onLeave = (ev) => {
+    if (ev.pointerType && ev.pointerType !== "mouse") return;
+    hideTip();
+  };
+  const onDown = (ev) => {
+    lastPointer = ev.pointerType || "mouse";
+  };
+  const onClick = (ev) => {
+    const row = ev.target.closest(".sb-row");
+    if (!row) return;
+    const i = Number(row.dataset.sb);
+    if (lastPointer !== "mouse" && tipIdx !== i) {
+      showTip(i); // first tap explains, second tap opens
+      return;
+    }
+    if (onSelect && items[i]) onSelect(i, items[i]);
+  };
+  const onFocus = (ev) => {
+    const row = ev.target.closest(".sb-row");
+    if (row && row.matches(":focus-visible")) showTip(Number(row.dataset.sb));
+  };
+  const onBlur = () => hideTip();
+  el.addEventListener("pointerover", onOver);
+  el.addEventListener("pointerleave", onLeave);
+  el.addEventListener("pointerdown", onDown);
+  el.addEventListener("click", onClick);
+  el.addEventListener("focusin", onFocus);
+  el.addEventListener("focusout", onBlur);
+
+  return {
+    el,
+    update(next) {
+      const list = Array.isArray(next) ? next.filter((it) => it && typeof it === "object") : [];
+      const sig = JSON.stringify(list.map((it) => [it.key ?? it.label, it.label]));
+      items = list.map((it) => ({ ...it, label: String(it.label ?? ""), value: Number(it.value) || 0 }));
+      if (sig !== keySig) {
+        keySig = sig;
+        hideTip();
+        build();
+      } else {
+        patch();
+        if (tipIdx >= 0) showTip(tipIdx);
+      }
+    },
+    destroy() {
+      el.removeEventListener("pointerover", onOver);
+      el.removeEventListener("pointerleave", onLeave);
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("click", onClick);
+      el.removeEventListener("focusin", onFocus);
+      el.removeEventListener("focusout", onBlur);
+      tip.destroy();
+      el.remove();
+    },
+  };
 }
 
 export class KillChainFunnel {
-  constructor(containerEl, { height = 200, onStageClick = null } = {}) {
-    this.container = containerEl;
-    this.height = height;
-    this.onStageClick = onStageClick;
+  constructor(container, { onStageClick = null } = {}) {
     this.stages = [];
-    this.hoverIdx = -1;
-
-    this.container.innerHTML = "";
-    this.container.classList.add("canvas-box");
-    this.container.style.height = `${height}px`;
-
-    this.canvas = document.createElement("canvas");
-    this.container.appendChild(this.canvas);
-    this.ctx = this.canvas.getContext("2d");
-
-    this._onMove = (ev) => {
-      if (!this.stages.length) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const rowH = this.height / this.stages.length;
-      const idx = Math.floor((ev.clientY - rect.top) / rowH);
-      const next = idx >= 0 && idx < this.stages.length ? idx : -1;
-      if (next !== this.hoverIdx) {
-        this.hoverIdx = next;
-        this.canvas.style.cursor = next >= 0 ? "pointer" : "default";
-        this.draw();
-      }
-    };
-    this._onLeave = () => {
-      this.hoverIdx = -1;
-      this.draw();
-    };
-    this._onClick = () => {
-      if (this.hoverIdx >= 0 && this.stages[this.hoverIdx] && this.onStageClick) {
-        this.onStageClick(this.stages[this.hoverIdx].stage);
-      }
-    };
-
-    this.canvas.addEventListener("mousemove", this._onMove);
-    this.canvas.addEventListener("mouseleave", this._onLeave);
-    this.canvas.addEventListener("click", this._onClick);
-
-    this._ro = new ResizeObserver(() => this.draw());
-    this._ro.observe(this.container);
+    this.bars = stepBars(container, {
+      ariaLabel: "How far attackers got",
+      onSelect: (i) => {
+        const st = this.stages[i];
+        if (st && onStageClick) onStageClick(st.stage, st);
+      },
+    });
   }
 
-  setData(funnelArray) {
-    this.stages = Array.isArray(funnelArray) ? funnelArray : [];
-    this.draw();
+  setData(funnel) {
+    this.stages = (Array.isArray(funnel) ? funnel : []).filter((s) => s && typeof s === "object");
+    const first = Math.max(1, Number(this.stages[0] && this.stages[0].sessions) || 0);
+    const deepest = this.stages.reduce((idx, s, i) => ((Number(s.sessions) || 0) > 0 ? i : idx), -1);
+    this.bars.update(
+      this.stages.map((s, i) => {
+        const v = Number(s.sessions) || 0;
+        const prev = i > 0 ? Number(this.stages[i - 1].sessions) || 0 : v;
+        const lost = Math.max(0, prev - v);
+        const label = STAGE_TEXT[s.code] || STAGE_TEXT[s.stage] || String(s.stage || s.code || "Stage");
+        return {
+          key: s.code || s.stage || i,
+          label,
+          value: v,
+          crit: i === deepest && i === this.stages.length - 1 && v > 0,
+          tip:
+            i === 0
+              ? `${fmt(v)} session${v === 1 ? "" : "s"} in total`
+              : `${fmt(v)} of ${fmt(first)} got this far${lost ? ` · ${fmt(lost)} stopped before this step` : ""}`,
+        };
+      })
+    );
   }
 
   destroy() {
-    this._ro.disconnect();
-    this.canvas.removeEventListener("mousemove", this._onMove);
-    this.canvas.removeEventListener("mouseleave", this._onLeave);
-    this.canvas.removeEventListener("click", this._onClick);
-  }
-
-  draw() {
-    const rect = this.container.getBoundingClientRect();
-    const w = Math.max(240, Math.floor(rect.width));
-    const h = this.height;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    this.canvas.width = Math.floor(w * dpr);
-    this.canvas.height = Math.floor(h * dpr);
-    this.canvas.style.width = `${w}px`;
-    this.canvas.style.height = `${h}px`;
-
-    const ctx = this.ctx;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    ctx.font = FONT;
-    ctx.textBaseline = "middle";
-
-    if (!this.stages.length) {
-      ctx.fillStyle = "#77818e";
-      ctx.textAlign = "center";
-      ctx.fillText("No sessions yet", w / 2, h / 2);
-      ctx.textAlign = "left";
-      return;
-    }
-
-    // the label column fits the longest stage name in the font the browser really uses
-    const widest = Math.max(0, ...this.stages.map((st) => ctx.measureText(STAGE_LABELS[st.stage] || String(st.stage || "")).width));
-    const labelW = Math.min(Math.max(150, Math.ceil(widest) + 20), Math.floor(w * 0.4));
-    const rightW = 110;
-    const barMaxW = Math.max(40, w - labelW - rightW);
-    const first = Math.max(1, this.stages[0].sessions || 0);
-    const maxVal = Math.max(first, ...this.stages.map((s) => s.sessions || 0));
-    const rowH = h / this.stages.length;
-    const barH = Math.min(14, rowH * 0.5);
-
-    this.stages.forEach((item, idx) => {
-      const cy = idx * rowH + rowH / 2;
-      const count = item.sessions || 0;
-      const pct = Math.round((count / first) * 100);
-      const barW = count > 0 ? Math.max(4, (count / maxVal) * barMaxW) : 0;
-      const hover = idx === this.hoverIdx;
-
-      if (hover) {
-        ctx.fillStyle = "rgba(255,255,255,0.03)";
-        ctx.fillRect(0, idx * rowH, w, rowH);
-      }
-
-      ctx.fillStyle = hover ? "#f2f4f7" : "#a3acb8";
-      ctx.fillText(STAGE_LABELS[item.stage] || String(item.stage || ""), 4, cy);
-
-      ctx.fillStyle = "#1f252d";
-      roundRect(ctx, labelW, cy - barH / 2, barMaxW, barH, barH / 2);
-      if (barW > 0) {
-        ctx.fillStyle = STAGE_COLORS[idx % STAGE_COLORS.length];
-        roundRect(ctx, labelW, cy - barH / 2, barW, barH, barH / 2);
-      }
-
-      ctx.textAlign = "right";
-      ctx.fillStyle = count > 0 ? "#d5dae1" : "#77818e";
-      ctx.fillText(`${count.toLocaleString("en-US")}`, w - 52, cy);
-      ctx.fillStyle = "#77818e";
-      ctx.fillText(`${pct}%`, w - 4, cy);
-      ctx.textAlign = "left";
-    });
+    this.bars.destroy();
   }
 }

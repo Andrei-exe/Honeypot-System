@@ -22,10 +22,24 @@ export function asList(value) {
   return Array.isArray(value) ? value.filter((x) => x !== null && x !== undefined) : [];
 }
 
+// Intl formatters are expensive to create: build each one once (toLocaleString(...) would
+// create a new one per call, which showed up as the top cost of the 4 s refresh in profiles).
+const NUM_FMT = new Intl.NumberFormat("en-US");
+const LOCAL_FMT = new Intl.DateTimeFormat("en-GB", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const TIME_FMT = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const DAY_TIME_FMT = new Intl.DateTimeFormat("en-GB", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
 export function fmtNum(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return "0";
-  return n.toLocaleString("en-US");
+  return NUM_FMT.format(n);
 }
 
 function toDate(iso) {
@@ -45,14 +59,7 @@ export function fmtTime(iso) {
 export function fmtLocal(iso) {
   const d = toDate(iso);
   if (!d) return iso ? String(iso) : "—";
-  return d.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  return LOCAL_FMT.format(d);
 }
 
 /** Kept for older callers: now shows local time too. */
@@ -67,10 +74,8 @@ export function fmtShort(iso) {
   const now = new Date();
   const sameDay =
     d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-  if (sameDay) {
-    return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  }
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return TIME_FMT.format(d);
+  return DAY_TIME_FMT.format(d);
 }
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
@@ -85,7 +90,7 @@ export function timeAgo(iso) {
   if (hours < 24) return `${hours} h ago`;
   const days = Math.round(hours / 24);
   if (days < 7) return `${days} d ago`;
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return d.toLocaleDateString("en-GB", { month: "short", day: "numeric" });
 }
 
 /** Table cell content: short local time, with relative + full time on hover. */

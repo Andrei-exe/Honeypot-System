@@ -61,6 +61,12 @@ export function initShortcuts({ onForceRefresh, onMoveRow, onOpenSelectedRow }) 
       return;
     }
 
+    // A focused row / card / slider already handled this key (e.g. Space or Enter opens a row):
+    // do not also pause live updates or open the selected row a second time.
+    if (ev.defaultPrevented) {
+      return;
+    }
+
     if (key === "/") {
       ev.preventDefault();
       const input = document.getElementById("dsl-query-input");
