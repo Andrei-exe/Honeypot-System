@@ -449,8 +449,64 @@ function closeSheets(instant = false) {
   openSheetName = null;
 }
 
+const RAIL_KEY = "honeypot.menu";
+const RAIL_MS = 260;
+const isDesktop = () => window.matchMedia("(min-width: 1181px)").matches;
+let railTimer = null;
+
+/** Tablet: opens / closes the full menu over the page. */
 function setRail(open) {
   shellEl()?.classList.toggle("rail-open", Boolean(open));
+  syncRailButton();
+}
+
+/** Desktop: full menu or icons only. The choice is remembered in this browser. */
+function setRailMini(mini, { animate = true, save = true } = {}) {
+  const shell = shellEl();
+  if (!shell) return;
+  if (animate) {
+    shell.classList.add("rail-anim");
+    window.clearTimeout(railTimer);
+    railTimer = window.setTimeout(() => shell.classList.remove("rail-anim"), RAIL_MS);
+  }
+  shell.classList.toggle("rail-mini", Boolean(mini));
+  if (save) {
+    try {
+      window.localStorage.setItem(RAIL_KEY, mini ? "mini" : "full");
+    } catch {
+      // storage blocked: the menu still works, it is just not remembered
+    }
+  }
+  syncRailButton();
+}
+
+function savedRailMini() {
+  try {
+    return window.localStorage.getItem(RAIL_KEY) === "mini";
+  } catch {
+    return false;
+  }
+}
+
+function syncRailButton() {
+  const shell = shellEl();
+  const btn = document.getElementById("btn-rail");
+  if (!shell || !btn) return;
+  const expanded = isDesktop() ? !shell.classList.contains("rail-mini") : shell.classList.contains("rail-open");
+  btn.setAttribute("aria-expanded", String(expanded));
+  btn.setAttribute("aria-label", expanded ? "Collapse the menu" : "Expand the menu");
+  btn.dataset.tip = expanded ? "Collapse" : "Expand";
+  // icons only: the browser tooltip names each page
+  btn.title = btn.dataset.tip;
+  document.querySelectorAll(".nav-rail .nav-item[data-tip]").forEach((el) => {
+    if (expanded) el.removeAttribute("title");
+    else el.title = el.dataset.tip;
+  });
+}
+
+function toggleRail() {
+  if (isDesktop()) setRailMini(!shellEl()?.classList.contains("rail-mini"));
+  else setRail(!shellEl()?.classList.contains("rail-open"));
 }
 
 function refreshNow() {
@@ -577,10 +633,12 @@ function bindShellControls() {
     });
   });
 
-  // Tablet: icon-only rail expands over the page
+  // Desktop: shrinks the menu to icons. Tablet: the icon-only rail expands over the page
+  setRailMini(savedRailMini(), { animate: false, save: false });
+  window.matchMedia("(min-width: 1181px)").addEventListener("change", () => setRail(false));
   document.getElementById("btn-rail")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    setRail(!shellEl()?.classList.contains("rail-open"));
+    toggleRail();
   });
   document.querySelector(".workspace-col")?.addEventListener("click", () => setRail(false));
 

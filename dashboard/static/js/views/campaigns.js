@@ -75,7 +75,7 @@ function shell() {
             <span><i class="lg lg-srv"></i>Malware server</span>
             <span><i class="lg lg-ip"></i>Attacker IP</span>
           </span>
-          <span class="cg-hint">${touch ? "Tap a node to see who it is · pinch to zoom" : "Hover a node to see who it is · drag to move · Ctrl + scroll to zoom"}</span>
+          <span class="cg-hint">${touch ? "Tap a node to see who it is · pinch to zoom" : "Hover a node to see who it is · drag to move · scroll to zoom"}</span>
         </div>
       </div>
 

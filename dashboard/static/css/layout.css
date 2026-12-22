@@ -2,7 +2,7 @@
  * mobile tab bar and bottom sheets.
  *
  * Breakpoints
- *   > 1180px      full sidebar, inspector docked on the right (resizable)
+ *   > 1180px      full sidebar (the menu button shrinks it to icons: .rail-mini), inspector docked on the right (resizable)
  *   821–1180px    icon-only sidebar (expand with the menu button), inspector floats over the page
  *   <= 820px      no sidebar, floating bottom tab bar, inspector is a bottom sheet
  */
@@ -66,7 +66,6 @@
 }
 
 .rail-toggle {
-  display: none;
   margin-left: auto;
 }
 
@@ -725,6 +724,86 @@
 }
 
 /* =====================================================================
+ * Desktop: the menu button shrinks the sidebar to icons
+ * ===================================================================== */
+@media (min-width: 1181px) {
+  .soc-shell.rail-anim {
+    transition: grid-template-columns 0.22s var(--ease);
+  }
+
+  .rail-mini {
+    grid-template-columns: var(--side-w-icons) minmax(0, 1fr) auto auto;
+  }
+
+  .rail-mini .nav-rail {
+    align-items: center;
+    padding: 16px 10px 12px;
+  }
+
+  .rail-mini .brand {
+    flex-direction: column;
+    gap: 12px;
+    padding: 4px 0 10px;
+  }
+
+  .rail-mini .brand-name,
+  .rail-mini .nav-item-main,
+  .rail-mini .side-foot small,
+  .rail-mini .side-foot b > :not(.led) {
+    display: none;
+  }
+
+  .rail-mini .rail-toggle {
+    margin: 0;
+  }
+
+  .rail-mini .nav-section-title {
+    width: 28px;
+    height: 1px;
+    margin: 10px 0;
+    padding: 0;
+    overflow: hidden;
+    color: transparent;
+    background: var(--line);
+  }
+
+  .rail-mini .nav-item {
+    justify-content: center;
+    width: 44px;
+    min-height: 42px;
+    padding: 0;
+  }
+
+  .rail-mini .nav-ic {
+    width: 18px;
+    height: 18px;
+  }
+
+  .rail-mini .nav-count {
+    position: absolute;
+    top: 2px;
+    right: -6px;
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+  }
+
+  .rail-mini .side-foot {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 12px;
+  }
+
+  .rail-mini .side-foot b {
+    gap: 0;
+  }
+}
+
+/* =====================================================================
  * Tablet: icon-only sidebar, inspector floats over the page
  * ===================================================================== */
 @media (max-width: 1180px) {
@@ -1307,7 +1386,8 @@
   .sheet-backdrop,
   .inspector-pane,
   .help-pop,
-  .nav-rail {
+  .nav-rail,
+  .soc-shell {
     animation: none !important;
     transition: none !important;
   }

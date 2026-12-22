@@ -557,6 +557,12 @@ async function testInspectorTabs(page, size, mon) {
     await page.waitForTimeout(900);
     const mid = await val();
     assert(mid.now > 0, `no progress after playing (${JSON.stringify(mid)})`);
+    if (/replay/i.test((await play.getAttribute("aria-label")) || "")) {
+      // a short session is already over at 4×: start it again, slower
+      await page.click('#inspector-pane [data-speed="1"]');
+      await play.click();
+      await page.waitForTimeout(100);
+    }
     await play.click();
     await page.waitForTimeout(100);
     assert(/play/i.test((await play.getAttribute("aria-label")) || ""), `after pause, label ${await play.getAttribute("aria-label")}`);
@@ -797,6 +803,30 @@ async function testCampaigns(page, size) {
     await page.mouse.move(b.x + 4, b.y + 4);
     return `tip "${found.tip.slice(0, 50)}"`;
   });
+  await step(size, "campaigns", "mouse wheel zooms at the cursor, not the page", async () => {
+    await page.click('[data-zoom="fit"]');
+    await page.locator("#cmp-graph").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(700);
+    const b = await box(page, "#cmp-graph canvas");
+    const at = { x: b.width * 0.3, y: b.height * 0.4 };
+    const read = () => page.evaluate((p) => {
+      const v = document.getElementById("cmp-graph")._graph.view;
+      return { k: v.k, wx: (p.x - v.x) / v.k, wy: (p.y - v.y) / v.k, top: document.querySelector(".workspace-main").scrollTop };
+    }, at);
+    await page.mouse.move(b.x + at.x, b.y + at.y);
+    const v0 = await read();
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(600);
+    const v1 = await read();
+    assert(v1.k > v0.k * 1.2, `zoom in ${v0.k} -> ${v1.k}`);
+    assert(Math.hypot(v1.wx - v0.wx, v1.wy - v0.wy) < 2, "the point under the cursor moved");
+    assert(v1.top === v0.top, "the page scrolled too");
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100);
+    await page.waitForTimeout(600);
+    const v2 = await read();
+    assert(Math.abs(v2.k - v0.k) < 0.02, `zoom out ${v1.k} -> ${v2.k}, expected ${v0.k}`);
+    return `${v0.k.toFixed(2)} -> ${v1.k.toFixed(2)} -> ${v2.k.toFixed(2)}`;
+  });
   await step(size, "campaigns", "zoom buttons + list card click", async () => {
     for (const z of ["in", "out", "fit"]) await page.click(`[data-zoom="${z}"]`);
     const card = page.locator("#cmp-camps .cmp-card, #cmp-fams .cmp-card").first();
@@ -1021,6 +1051,31 @@ async function testMobileShell(page, size, cdp) {
   });
 }
 
+async function testDesktopRail(page, size) {
+  await step(size, "layout", "menu button shrinks the sidebar, is remembered, and restores it", async () => {
+    await gotoView(page, "overview");
+    const width = async () => Math.round((await box(page, "#nav-rail")).width);
+    const w0 = await width();
+    const m0 = (await box(page, ".workspace-main")).width;
+    await page.click("#btn-rail");
+    await page.waitForTimeout(450);
+    const w1 = await width();
+    assert(w1 < w0 - 100, `sidebar ${w0} -> ${w1}`);
+    assert((await box(page, ".workspace-main")).width > m0 + 100, "the page did not take the freed space");
+    assert((await page.getAttribute("#btn-rail", "aria-expanded")) === "false", "aria-expanded not updated");
+    await page.reload();
+    await page.waitForSelector("#btn-rail");
+    await page.waitForTimeout(600);
+    assert((await width()) === w1, "choice lost after reload");
+    await page.click('.nav-item[data-view="campaigns"]');
+    await page.waitForFunction(() => location.hash === "#campaigns", null, { timeout: 3000 });
+    await page.click("#btn-rail");
+    await page.waitForTimeout(450);
+    assert((await width()) === w0, "sidebar not restored");
+    return `${w0}px -> ${w1}px -> ${w0}px`;
+  });
+}
+
 async function testTabletRail(page, size) {
   await step(size, "tablet", "sidebar rail expands and navigates", async () => {
     await gotoView(page, "overview");
@@ -1209,6 +1264,7 @@ async function runSize(browser, sizeName) {
       await testKillchain(page, sizeName, false);
       await testDefense(page, sizeName);
       if (sizeName === "tablet") await testTabletRail(page, sizeName);
+      if (sizeName === "desktop") await testDesktopRail(page, sizeName);
       if (sizeName === "desktop") await testDockedInspector(page, sizeName);
       await testPollingStability(page, sizeName, "overview", "#ov-line canvas");
       await testPollingStability(page, sizeName, "alerts", "#al-rate canvas");

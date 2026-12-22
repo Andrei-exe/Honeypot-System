@@ -440,26 +440,8 @@
     transition-delay: 0.35s;
   }
 
-  /* Sidebar tooltips only matter when the labels are hidden (tablet) */
-  .nav-item[data-tip]::after {
-    display: none;
-  }
-
-  @media (max-width: 1180px) {
-    .soc-shell:not(.rail-open) .nav-item[data-tip]::after,
-    .soc-shell:not(.rail-open) .rail-toggle[data-tip]::after {
-      display: block;
-      top: 50%;
-      left: calc(100% + 10px);
-      transform: translate(-3px, -50%);
-    }
-
-    .soc-shell:not(.rail-open) .nav-item[data-tip]:hover::after,
-    .soc-shell:not(.rail-open) .rail-toggle[data-tip]:hover::after {
-      transform: translate(0, -50%);
-    }
-  }
-
+  /* The sidebar scrolls, so it would cut these off: it uses the browser tooltip instead (main.js, syncRailButton) */
+  .nav-item[data-tip]::after,
   .rail-toggle[data-tip]::after {
     display: none;
   }

@@ -11,8 +11,10 @@
  *   g.resetView(); g.zoomBy(1.2); g.destroy();
  *
  * Interaction
- *   mouse : hover = label + tooltip, drag a node, drag the background to pan, Ctrl/⌘ + wheel or a trackpad
- *           pinch to zoom, double-click the background to fit, click a node for details.
+ *   mouse : hover = label + tooltip, drag a node, drag the background to pan, wheel or trackpad pinch to zoom
+ *           at the cursor, double-click the background to fit, click a node for details.
+ *           A scroll that started elsewhere on the page keeps scrolling when the graph slides under the cursor,
+ *           and a new scroll past the zoom limit moves the page.
  *   touch : tap a node = label + tooltip (tap it again for details), drag a node, two-finger pinch / pan.
  *           A one-finger vertical swipe on the background still scrolls the page (touch-action: pan-y).
  *
@@ -45,6 +47,9 @@ const ALPHA_MIN = 0.003;
 const ALPHA_DECAY = 1 - Math.pow(ALPHA_MIN, 1 / 280);
 const VELOCITY_DECAY = 0.42;
 const TAP_SLOP = 7;
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 4;
+const WHEEL_GAP_MS = 220; // a pause longer than this starts a new wheel gesture
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -89,6 +94,8 @@ export class ForceGraph {
     this.drag = null; // { node, id, sx, sy, moved, type }
     this.pan = null;
     this.pinch = null;
+    this.zoom = null; // running zoom { px, py, k, t }: the view eases to k around (px, py)
+    this.wheel = { t: -Infinity, mode: "page" };
     this.pointers = new Map();
     this.visible = true;
     this.raf = 0;
@@ -231,13 +238,14 @@ export class ForceGraph {
   }
 
   resetView() {
+    this.zoom = null;
     this.autoFit = true;
     this._fit(reducedMotion());
     this._kick();
   }
 
   zoomBy(f) {
-    this._zoomAt(this.w / 2, this.h / 2, f);
+    this._zoomTo(this.w / 2, this.h / 2, f);
   }
 
   destroy() {
@@ -255,7 +263,7 @@ export class ForceGraph {
     c.removeEventListener("pointerup", this._up);
     c.removeEventListener("pointercancel", this._cancel);
     c.removeEventListener("pointerleave", this._leave);
-    c.removeEventListener("wheel", this._wheel);
+    window.removeEventListener("wheel", this._wheel, true);
     c.removeEventListener("touchstart", this._touchStart);
     c.removeEventListener("touchmove", this._touchMove);
     c.removeEventListener("dblclick", this._dbl);
@@ -352,6 +360,7 @@ export class ForceGraph {
         busy = true;
         if (!this.drag && this.alpha <= ALPHA_MIN) this.alpha = 0;
       }
+      if (this.zoom) busy = this._zoomStep() || busy;
       if (this.autoFit && !this.drag && !this.pinch && !this.pan) busy = this._fit(false) || busy;
       this._draw();
       if (busy) this.raf = requestAnimationFrame(step);
@@ -636,9 +645,34 @@ export class ForceGraph {
     this.tip.show(x, y - node.r - 4, html, { below: y < 90 });
   }
 
+  /** Zooms by f around a canvas point, with a short glide (instant with prefers-reduced-motion). */
+  _zoomTo(px, py, f) {
+    const k = clamp((this.zoom ? this.zoom.k : this.view.k) * f, ZOOM_MIN, ZOOM_MAX);
+    this.autoFit = false;
+    if (reducedMotion()) {
+      this._zoomAt(px, py, k / this.view.k);
+      return;
+    }
+    this.zoom = { px, py, k, t: this.zoom ? this.zoom.t : performance.now() };
+    this._kick();
+  }
+
+  /** One frame of the glide. Same speed on 60 and 144 Hz screens. Returns true while still moving. */
+  _zoomStep() {
+    const z = this.zoom;
+    const now = performance.now();
+    const dt = clamp(now - z.t, 4, 50);
+    z.t = now;
+    const left = Math.log(z.k / this.view.k);
+    const done = Math.abs(left) < 0.002;
+    this._zoomAt(z.px, z.py, Math.exp(done ? left : left * (1 - Math.exp(-dt / 55))));
+    if (done) this.zoom = null;
+    return !done;
+  }
+
   _zoomAt(px, py, f) {
     const v = this.view;
-    const k = clamp(v.k * f, 0.25, 4);
+    const k = clamp(v.k * f, ZOOM_MIN, ZOOM_MAX);
     const wx = (px - v.x) / v.k;
     const wy = (py - v.y) / v.k;
     v.k = k;
@@ -670,6 +704,7 @@ export class ForceGraph {
 
     this._down = (ev) => {
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      this.zoom = null;
       this.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       const touch = ev.pointerType !== "mouse";
       if (this.pointers.size === 2) {
@@ -712,7 +747,7 @@ export class ForceGraph {
         const r = c.getBoundingClientRect();
         const mx = (a.x + b.x) / 2 - r.left;
         const my = (a.y + b.y) / 2 - r.top;
-        const k = clamp((this.pinch.k * d) / this.pinch.d, 0.25, 4);
+        const k = clamp((this.pinch.k * d) / this.pinch.d, ZOOM_MIN, ZOOM_MAX);
         this.view.k = k;
         this.view.x = mx - this.pinch.mid.x * k;
         this.view.y = my - this.pinch.mid.y * k;
@@ -812,11 +847,23 @@ export class ForceGraph {
     };
 
     this._wheel = (ev) => {
-      // plain wheel scrolls the page; Ctrl/⌘ + wheel (and trackpad pinch, which sends ctrlKey) zooms
-      if (!ev.ctrlKey && !ev.metaKey) return;
+      // Listens on the window, so it knows whether a gesture started on the graph or somewhere else on the page.
+      const w = this.wheel;
+      const pinch = ev.ctrlKey || ev.metaKey; // a trackpad pinch arrives as ctrl + wheel
+      const over = ev.target === c;
+      const fresh = ev.timeStamp - w.t > WHEEL_GAP_MS;
+      w.t = ev.timeStamp;
+      if (fresh || pinch) {
+        const k = this.zoom ? this.zoom.k : this.view.k;
+        const atLimit = ev.deltaY > 0 ? k <= ZOOM_MIN * 1.001 : k >= ZOOM_MAX * 0.999;
+        w.mode = over && (pinch || !atLimit) ? "zoom" : "page";
+      }
+      if (!over || w.mode !== "zoom") return;
       ev.preventDefault();
+      if (!ev.deltaY || this.drag || this.pan || this.pinch) return;
+      const px = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaMode === 2 ? ev.deltaY * 100 : ev.deltaY;
       const p = this._world(ev.clientX, ev.clientY);
-      this._zoomAt(p.px, p.py, Math.exp(-clamp(ev.deltaY, -60, 60) * 0.006));
+      this._zoomTo(p.px, p.py, Math.exp(-clamp(px, -100, 100) * (pinch ? 0.008 : 0.0022)));
     };
 
     this._dbl = (ev) => {
@@ -828,7 +875,7 @@ export class ForceGraph {
     c.addEventListener("pointerup", this._up);
     c.addEventListener("pointercancel", this._cancel);
     c.addEventListener("pointerleave", this._leave);
-    c.addEventListener("wheel", this._wheel, { passive: false });
+    window.addEventListener("wheel", this._wheel, { passive: false, capture: true });
     c.addEventListener("dblclick", this._dbl);
   }
 }
