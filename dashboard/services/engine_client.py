@@ -31,7 +31,6 @@ class EngineClient:
             "errors_total": 0,
             "last_latency_ms": 0.0,
             "last_ok_ts": None,
-            "last_error": None,
             "engine_online": False,
         }
 
@@ -97,7 +96,6 @@ class EngineClient:
                 self._metrics["last_latency_ms"] = latency_ms
                 if exc.code >= 500:
                     self._metrics["errors_total"] += 1
-                    self._metrics["last_error"] = f"HTTP {exc.code}: {body[:160]}"
             raise EngineError(body or f"threat-engine HTTP {exc.code}", status_code=exc.code) from exc
         except (OSError, ValueError, http.client.HTTPException) as exc:
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -105,7 +103,6 @@ class EngineClient:
                 self._metrics["requests_total"] += 1
                 self._metrics["errors_total"] += 1
                 self._metrics["last_latency_ms"] = latency_ms
-                self._metrics["last_error"] = str(exc)
                 self._metrics["engine_online"] = False
             raise EngineError(f"threat-engine unreachable: {exc}", status_code=502) from exc
 
@@ -113,7 +110,6 @@ class EngineClient:
             self._metrics["requests_total"] += 1
             self._metrics["last_latency_ms"] = latency_ms
             self._metrics["last_ok_ts"] = time.time()
-            self._metrics["last_error"] = None
             self._metrics["engine_online"] = True
 
         self._set_cached(cache_key, payload, ttl=ttl)
@@ -151,7 +147,7 @@ class EngineClient:
 
     def telemetry(self):
         with self._lock:
-            return {k: v for k, v in self._metrics.items() if k != "last_error"}
+            return dict(self._metrics)
 
 
 engine_client = EngineClient()
