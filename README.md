@@ -201,7 +201,21 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
 
 ## Deploying to a server
 
-1. Move the server's real SSH daemon to another port, for example 52222, and keep the current session open until a new one works on that port. On Ubuntu 22.10 and later, systemd listens on the SSH port itself, so restarting `ssh` is not enough: put `Port 52222` in `/etc/ssh/sshd_config.d/port.conf`, then run `sudo systemctl daemon-reload && sudo systemctl restart ssh.socket`. `ss -ltn` must no longer show port 22.
+You need a server with a public IPv4 address, 2 GB of memory and 40 GB of disk, from a provider that allows honeypots. The steps are for Ubuntu 22.10 or later.
+
+1. Secure the server's real SSH: port 22 goes to the honeypot, and a server that invites attackers must not accept passwords. Keep the current session open until a new one works.
+   - Log in with a key first. From your own computer: `ssh-copy-id user@server` (Windows, cmd: `type %USERPROFILE%\.ssh\id_ed25519.pub | ssh user@server "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"`; `ssh-keygen -t ed25519` makes a key if you have none). `ssh user@server` must no longer ask for the account's password.
+   - Create `/etc/ssh/sshd_config.d/00-honeypot.conf`. The name matters: SSH keeps the first value it reads, and many providers add a `50-cloud-init.conf` that allows passwords.
+
+     ```
+     Port 52222
+     PasswordAuthentication no
+     KbdInteractiveAuthentication no
+     ```
+
+   - Apply it: `sudo sshd -t && sudo systemctl daemon-reload && sudo systemctl restart ssh.socket` (systemd listens on the SSH port itself, so restarting `ssh` is not enough).
+   - Check it from your own computer: `ssh -p 52222 user@server` must work, and `ssh -p 52222 -o PubkeyAuthentication=no user@server` must answer `Permission denied (publickey)`.
+   - In the provider's own firewall (its control panel), open TCP ports 21, 22, 23, 80, 2323 and 7547 to everyone, and 52222 only to your own IP address. Besides keeping attackers away from it, this hides that the "router" also runs Ubuntu's OpenSSH. If your address changes, change the rule in the control panel.
 2. Install Docker: `curl -fsSL https://get.docker.com | sh`.
 3. Clone the repository and create `.env` with:
    - a long `AGENT_TOKEN`;
@@ -210,6 +224,8 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    - `FTP_PORT=21`, `SSH_PORT=22`, `TELNET_PORT=23`, `HTTP_PORT=80`;
    - `TARPIT_TELNET_PORT=2323` (`TARPIT_TR069_PORT` stays `7547`);
    - optionally `COMPOSE_PROFILES=monitoring`, to run Prometheus too (see [Monitoring](#monitoring-optional)).
+
+   For the attackers' countries, add the GeoIP file now, before the first start (see [GeoIP](#geoip-optional-the-attackers-country-and-city)).
 4. Run `docker compose up -d --build`.
 5. Install the firewall rules: they block outbound connections from the containers and limit each IP to 20 new connections per second on each public port (bursts of up to 40). The rules are applied now and again after every reboot or Docker restart:
 
@@ -266,6 +282,8 @@ It writes `honeypot-backups/honeypot-backup-<date>.tar.gz` next to the repositor
 - `rejected_events.jsonl`, if there is one, and `report.md`, the threat engine's report.
 
 The SSH host key, the reputation lists and Prometheus's data are left out. The archive holds attackers' IP addresses and the passwords they tried, so only the repository's owner can read it. Copy it to your own computer with `scp -P 52222 user@server:honeypot-backups/<file> .` (the command is printed at the end), and delete old archives once they are no longer needed. Nothing is backed up automatically: take one before a demo and before any risky change.
+
+While it works, it needs free disk space for two extra copies of the data, on top of the 2 GB the threat engine keeps free. If there is not enough, it says how much is needed and stops before writing anything.
 
 The journal alone is enough to rebuild the whole database with `rebuild_db.py` (see [Useful commands](#useful-commands)).
 
@@ -333,35 +351,48 @@ In `tarpit` mode the line looks like `tarpit 25s: 7023 held=3 refused=7 closed=0
 
 Watch the agent with `docker stats` in another terminal. The generated sessions are recorded like real attacks, from `172.x` addresses, so they show up on the dashboard. Do not run the generator on a production sensor.
 
-## GeoIP (optional: country/city on the map)
+## GeoIP (optional: the attackers' country and city)
 
-The threat engine can tag each alert with the attacker's country and city, which
-powers the map on the dashboard. This needs a GeoIP database **file**
+The threat engine can tag each alert with the attacker's country and city. The dashboard shows
+them on the Attackers and Blocklist pages and in the side panel. This needs a GeoIP database **file**
 (`GeoLite2-City.mmdb`). The file is **not** in the repository because its license
 forbids redistribution, so you download it yourself.
 
-Without it, everything still works — the engine just prints `fara GeoIP` at startup
-and alerts have no country (the map stays empty).
+Without it, everything still works: the engine just prints `fara GeoIP` at startup
+and alerts have no country.
 
 To enable it:
 
 1. Create a free account at <https://www.maxmind.com> and download **GeoLite2 City**
    (the `.mmdb` format, delivered inside a `.tar.gz`).
-2. Extract it and copy the file into `threat-engine/`, next to `receiver.py`:
+2. Extract it and copy the file into `threat-engine/`, next to `receiver.py`, readable by everyone:
+
    ```bash
    cp ~/Downloads/GeoLite2-City.mmdb threat-engine/
+   chmod 644 threat-engine/GeoLite2-City.mmdb
    ```
-3. Restart `receiver.py`. If the `fara GeoIP` line is gone, it works.
 
-The filename must be exactly `GeoLite2-City.mmdb`, or set `GEOIP_DB=/path/to/file.mmdb`.
-In Docker, mount the file into the threat-engine container and point `GEOIP_DB` at it.
+   To a server: `scp -P 52222 GeoLite2-City.mmdb user@server:Honeypot-System/threat-engine/`, then the same `chmod` there.
+3. Rebuild the threat engine, which copies the file into its image: `docker compose up -d --build threat-engine`. Without Docker, restart `receiver.py`.
+4. Check it. This must print a country:
+
+   ```bash
+   docker exec threat-engine python -c "from geo import geo_lookup; print(geo_lookup('8.8.8.8'))"
+   ```
+
+   Do not skip this: with a file it cannot read or a damaged one, the threat engine saves the events but raises no alerts at all.
+
+On a server, do this before the first start: the country is saved with each alert when it comes in, so earlier alerts
+stay without one until you rebuild the database from the journal (see [Useful commands](#useful-commands)).
+Git ignores the file, and `deploy/update.sh` keeps it: it rebuilds from the same folder.
+
+The filename must be exactly `GeoLite2-City.mmdb`; without Docker, `GEOIP_DB=/path/to/file.mmdb` also works.
 
 **No-signup alternative:** DB-IP's [IP-to-City Lite](https://db-ip.com/db/download/ip-to-city-lite)
 is free, needs no account (only attribution), and is the same MaxMind-DB format, so
-`geo.py` reads it as-is. Download it, then either rename it to `GeoLite2-City.mmdb` or
-set `GEOIP_DB` to its path.
+`geo.py` reads it as-is. Download it, extract it, rename it to `GeoLite2-City.mmdb` and continue from step 2.
 
-**Never commit the `.mmdb` file** — it is licensed and large. Keep it in `.gitignore`.
+**Never commit the `.mmdb` file**: it is licensed and large (`threat-engine/.gitignore` covers it).
 
 ## Reputation lists (optional, offline)
 

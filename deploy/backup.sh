@@ -20,10 +20,32 @@ fi
 owner=$(stat -c %U .)
 dest="$(dirname "$(pwd)")/honeypot-backups"
 name="honeypot-backup-$(date -u +%Y-%m-%d-%H%M%S)"
+
+# Room for it? Until the archive is done, the disk holds up to two extra copies of everything (the files and
+# the archive, if they don't compress at all). MIN_FREE_GB must stay free besides: under it the threat-engine
+# saves nothing (MIN_FREE_BYTES in threat-engine/storage.py), so a backup must not be what fills the disk.
+MIN_FREE_GB=2
+data_kb=$(docker exec threat-engine python -c '
+import os
+db = os.environ["DB_FILE"]
+files = [db, db + "-wal", os.environ["EVENTS_FILE"], os.environ["REJECTED_FILE"]]
+print(sum(os.path.getsize(f) for f in files if os.path.exists(f)) // 1024)')
+need_kb=$((2 * data_kb + MIN_FREE_GB * 1048576))
+# Docker's data and the backups may be on different disks: the one with less room counts.
+free_kb=$(df -Pk "$(docker info -f '{{.DockerRootDir}}')" "$(dirname "$dest")" |
+	awk 'NR == 2 || (NR > 2 && $4 < min) { min = $4 } END { print min }')
+if [ "$free_kb" -lt "$need_kb" ]; then
+	echo "error: not enough disk space: $((need_kb / 1024)) MB needed, $((free_kb / 1024)) MB free; nothing was written" >&2
+	echo "       (old archives in $dest are the first thing to delete, once they are copied elsewhere)" >&2
+	exit 1
+fi
+
 mkdir -p "$dest"
 chmod 700 "$dest"
-work=$(mktemp -d "$dest/.tmp.XXXXXX")   # on the same disk as the archive, removed at the end
-trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d "$dest/.tmp.XXXXXX")   # on the same disk as the archive
+# Whatever happens, the temporary copies go away (Ctrl+C and a lost SSH connection included).
+trap 'rm -rf "$work"; docker exec threat-engine rm -f /data/copy.db' EXIT
+trap 'exit 1' HUP INT TERM
 mkdir "$work/$name"
 
 # 1. The database through SQLite's backup API (a plain copy of a database in WAL mode can miss the latest
