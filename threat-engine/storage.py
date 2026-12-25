@@ -13,6 +13,8 @@
 # contin intentionat ' si -- (SQL injection).
 
 import json
+import os
+import shutil
 import sqlite3
 import threading
 from datetime import timezone
@@ -29,6 +31,11 @@ SCHEMA_VERSION = 3
 UPGRADES = {
     2: ["DROP INDEX IF EXISTS alerts_by_ip"],   # v3: alerts_by_ip are si scorul, plus alerts_by_rule
 }
+
+# Sub atat spatiu liber pe disc nu mai salvam nimic: baza si jurnalul cresc cat trimit atacatorii (un singur
+# IP poate scrie sute de GB pe zi), iar un disc plin ar bloca tot serverul, nu doar engine-ul.
+# deploy/check.sh are aceeasi valoare (MIN_FREE_GB).
+MIN_FREE_BYTES = 2 * 1024 ** 3
 
 # STRICT: SQLite refuza un text intr-o coloana INTEGER (fara el, accepta orice in orice coloana).
 # Indexurile sunt alese dupa masuratori pe 1 milion de evenimente: fara ele, statisticile dureaza ~1s.
@@ -163,6 +170,8 @@ class SqliteStorage:
         """Un lot NOU (engine.py a scos deja duplicatele): intai fisierele, la final tranzactia.
         Daca ceva pica, baza ramane cum era (ROLLBACK), agentul primeste 503 si retrimite lotul.
         In fisiere pot ramane linii in plus; la refacerea din jurnal, event_id le arunca."""
+        if events or rejected:   # un lot doar cu duplicate nu scrie nimic: agentul trebuie sa afle ca le avem
+            self.check_free_space()
         if events and self.journal_file:
             append_lines(self.journal_file, events)
         if rejected and self.rejected_file:
@@ -179,6 +188,16 @@ class SqliteStorage:
                 " severity, country, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (alert_id) DO NOTHING",
                 [alert_row(a) for a in alerts])
             self.update_sessions(events)
+
+    def check_free_space(self):
+        """OSError daca discul e aproape plin (MIN_FREE_BYTES). Doar cand scriem jurnalul, adica in receiver.py:
+        main.py si rebuild_db.py le pornesti tu, nu atacatorii. Se reia singur cand se elibereaza loc."""
+        if not self.journal_file:
+            return
+        free = shutil.disk_usage(os.path.dirname(os.path.abspath(self.journal_file))).free
+        if free < MIN_FREE_BYTES:
+            raise OSError(f"disc aproape plin: {free // 1024 ** 2} MB liberi, sub "
+                          f"{MIN_FREE_BYTES // 1024 ** 2} MB nu mai salvez")
 
     def update_sessions(self, events):
         """Fisa fiecarei sesiuni din lot: cea salvata + evenimentele noi."""

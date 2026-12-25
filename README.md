@@ -197,6 +197,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
   In a local load test (see [Load testing](#load-testing)), the agent held 800 simultaneous sessions with about 30 MB of memory, and handled about 160 SSH login attempts per second with a quarter of one core (a wrong password is answered after about 300 ms, as Dropbear does). A process that goes over its memory limit is killed and the container restarts.
 - **Automatic restart:** every container comes back after a crash or a server reboot (`restart: unless-stopped`). A container you stop yourself stays stopped.
 - **Log rotation:** Docker keeps at most 100 MB of logs for the agent (5 files of 20 MB) and 30 MB for each Python container (3 files of 10 MB), so a busy server cannot fill its disk. Older lines are deleted, which means `docker logs honeypot-agent` shows only recent events. The full history is kept by the threat engine, in its database and in the `received_events.jsonl` journal.
+- **Disk space:** the database and the journal grow with every event, and an attacker decides how many there are. With less than 2 GB free, the threat engine saves nothing more, so the server itself keeps working; the dashboard still shows what was saved. The agent keeps the latest 5000 events in memory and sends them once there is room again, with no restart needed; older ones are left only in its log. `deploy/check.sh` warns from 5 GB down.
 
 ## Deploying to a server
 
@@ -228,7 +229,7 @@ The Compose project name is fixed to `honeypot-system` (`name:` in `docker-compo
    - `AGENT_TOKEN` and `PUBLIC_IP` are set the way the agent actually runs;
    - when the last event reached the database (a warning after an hour without one), and a failure if the agent sees attacks that never reach the database;
    - events the agent's shipper lost, sessions that crashed, and how often the connection limits were hit, in the last 24 hours;
-   - the size of the database and the journal, and the free disk space (a failure under 2 GB).
+   - the size of the database and the journal, and the free disk space (a warning under 5 GB, a failure under 2 GB, where the threat engine stops saving).
 
    Run it again after every change on the server.
 7. Open the dashboard through an SSH tunnel: `ssh -p 52222 -L 8050:127.0.0.1:8050 user@server`, then browse to <http://127.0.0.1:8050>. With Prometheus, add `-L 9090:127.0.0.1:9090` to the same command.

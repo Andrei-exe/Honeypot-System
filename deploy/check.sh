@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.." || exit 2   # the repository: docker compose reads .env 
 AGENT_PORTS="2121:21 2222:22 2323:23 8080:80 7023:2323 7547:7547"   # container port:public port
 BRIDGES="br-honeynet br-frontend"   # as in firewall.sh
 QUIET_MINUTES=60   # a public server gets attacked every few minutes: longer without events = broken
-MIN_FREE_GB=2
+MIN_FREE_GB=2      # as MIN_FREE_BYTES in threat-engine/storage.py: below it the threat-engine saves nothing
+LOW_FREE_GB=5      # a warning, while there is still time to make room
 
 failed=0
 warned=0
@@ -195,7 +196,9 @@ free_kb=$(df -Pk "${root:-/}" | awk 'NR == 2 { print $4 }')
 data=""
 [ -n "$ages" ] && data="database $((db_bytes / 1048576)) MB, journal $((journal_bytes / 1048576)) MB; "
 if [ "$free_kb" -lt $((MIN_FREE_GB * 1048576)) ]; then
-	fail "disk: ${data}only $((free_kb / 1024)) MB free for Docker (${root:-/})"
+	fail "disk: ${data}only $((free_kb / 1024)) MB free for Docker (${root:-/}); under $MIN_FREE_GB GB the threat-engine saves no events"
+elif [ "$free_kb" -lt $((LOW_FREE_GB * 1048576)) ]; then
+	warn "disk: ${data}only $((free_kb / 1024)) MB free for Docker (${root:-/}); under $MIN_FREE_GB GB the threat-engine stops saving events"
 else
 	ok "disk: ${data}$((free_kb / 1048576)) GB free for Docker (${root:-/})"
 fi

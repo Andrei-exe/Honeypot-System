@@ -16,6 +16,7 @@ from filters import (check_event, command_words, is_internal, build_alert, alert
                      HEADER_RULES, COMMAND_NAMES, command_names, reveal, unobfuscate, SPRAY_IPS)
 from events import validate_event
 from engine import Engine
+import storage as storage_module
 from storage import SqliteStorage, SCHEMA_VERSION
 import rebuild_db
 from reader import read_events
@@ -694,6 +695,42 @@ def count(storage, table):
 def lines(path):
     with open(path, encoding="utf-8") as f:
         return [line for line in f if line.strip()]
+
+
+def test_no_saving_on_an_almost_full_disk():
+    now = datetime(2026, 11, 27, 9, 0, tzinfo=timezone.utc)
+    logins = [failed_login("91.240.118.172", n, now + timedelta(seconds=n)) for n in range(4)]
+    normal = storage_module.MIN_FREE_BYTES
+    assert normal == 2 * 1024 ** 3
+    with tempfile.TemporaryDirectory() as folder:
+        journal = os.path.join(folder, "received_events.jsonl")
+        rejected = os.path.join(folder, "rejected_events.jsonl")
+        storage = SqliteStorage(os.path.join(folder, "honeypot.db"), journal, rejected)
+        no_journal = SqliteStorage(os.path.join(folder, "rebuilt.db"), None, None)
+        try:
+            engine = Engine(storage, cache_seconds=0)
+            assert engine.ingest(logins[:2])["accepted"] == 2
+
+            storage_module.MIN_FREE_BYTES = 2 ** 62   # orice disc pare plin
+            for batch in (logins[2:], [{"event_type": "stricat"}]):   # evenimente noi; doar respinse
+                try:
+                    engine.ingest(batch)
+                    assert False, "trebuia sa arunce OSError"
+                except OSError as error:
+                    assert "disc aproape plin" in str(error)
+            # nimic scris, nicaieri, si parolele nesalvate nu conteaza la brute force
+            assert count(storage, "events") == 2 and len(lines(journal)) == 2 and not os.path.exists(rejected)
+            assert len(engine.tracker.failures["91.240.118.172"]) == 2
+            assert engine.ingest(logins[:2])["duplicates"] == 2      # le avem deja: agentul nu le mai retrimite
+            assert engine.stats_dict()["total_events"] == 2          # citirile merg
+            assert Engine(no_journal).ingest(logins)["accepted"] == 4   # rebuild_db.py nu e oprit
+
+            storage_module.MIN_FREE_BYTES = normal   # s-a eliberat loc: lotul retrimis intra
+            assert engine.ingest(logins[2:])["accepted"] == 2 and len(lines(journal)) == 4
+        finally:
+            storage_module.MIN_FREE_BYTES = normal
+            storage.close()
+            no_journal.close()
 
 
 def test_sqlite_storage():
@@ -1779,7 +1816,7 @@ if __name__ == "__main__":
         test_command_injection_in_url, test_honeytoken_file_read, test_honeytoken_login_beats_brute_force,
         test_honeytoken_alerts_are_tagged, test_correlation_links_honeytoken_reader_and_user,
         test_session_keeps_usernames, test_honeytokens_match_the_agent, test_ready_for_the_database,
-        test_sqlite_storage, test_rebuild_from_journal, test_database_reads_match_a_simple_count,
+        test_no_saving_on_an_almost_full_disk, test_sqlite_storage, test_rebuild_from_journal, test_database_reads_match_a_simple_count,
         test_new_command_rules, test_hidden_commands_are_revealed, test_attacker_text_cannot_slow_us,
         test_php_cgi_exploit_and_tool_tags, test_honeypot_probe_logins, test_known_bots_are_tagged,
         test_tarpit_payload_is_checked, test_distributed_brute_force, test_session_speed_and_pace,
