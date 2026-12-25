@@ -107,8 +107,13 @@ services:
     networks:
       - backend    # ONLY backend: no internet, attackers never reach it directly
     restart: unless-stopped
-    # read-only; it writes only to the /data volume (events, alerts, main.py's results)
+    # read-only; it writes only to the /data volume (events, alerts, main.py's results) and to /tmp
     read_only: true
+    # A small /tmp in RAM, emptied when the container stops. waitress (the HTTP server) moves request bodies
+    # over 512KB and answers over 1MB to a temporary file; with no /tmp it refused the agent's big batches
+    # forever, and one big answer left it at 100% CPU. What is in it counts toward mem_limit.
+    tmpfs:
+      - /tmp:size=128m
     cap_drop: [ALL]   # no capabilities (port 8000 is > 1024)
     # the Debian image has 11 setuid/setgid binaries (su, passwd, mount...) -> they have no effect
     security_opt:
